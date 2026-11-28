@@ -1,5 +1,5 @@
 'use strict';
-/* 車源助手 1.1.0 前端 —— LINE LIFF + Google Apps Script */
+/* 車源助手 1.2.1 前端（使用者 UI 基準） —— LINE LIFF + Google Apps Script */
 const C = window.APP_CONFIG, $ = id => document.getElementById(id);
 const app = $('app'), nav = $('nav');
 const FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif';
@@ -51,7 +51,7 @@ function msg(s = '', kind = '') {
 }
 
 /* ---------- 後端 API（讀取類自動重試一次） ---------- */
-const READ = new Set(['whoami', 'list', 'detail', 'file', 'files', 'members', 'partnerList', 'platformList']);
+const READ = new Set(['whoami', 'list', 'detail', 'file', 'files', 'members', 'partnerList', 'platformList', 'inviteList']);
 async function api(action, params = {}) {
   const token = liff.getIDToken();
   if (!token) throw Error('LINE 登入失效，請重新開啟');
@@ -78,7 +78,7 @@ const tmp = new Set();
 const tmpUrl = b => { const u = URL.createObjectURL(b); tmp.add(u); return u };
 const clearTmp = () => { tmp.forEach(u => URL.revokeObjectURL(u)); tmp.clear() };
 
-/* IndexedDB：縮圖／預覽圖跨次開啟快取（照片 ID 為 UUID，內容不會變） */
+/* IndexedDB：僅用於清理舊版持久圖片快取；新版受保護備援圖片只保留當次記憶體。 */
 const idb = (() => {
   let p;
   const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('car-assistant', 1); r.onupgradeneeded = () => r.result.createObjectStore('img'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) }));
@@ -86,17 +86,16 @@ const idb = (() => {
   return {get: k => tx('readonly', s => s.get(k)).catch(() => null), set: (k, v) => tx('readwrite', s => s.put(v, k)).catch(() => {}), clear: () => tx('readwrite', s => s.clear()).catch(() => {})};
 })();
 const mem = new Map(), inflight = new Map();
-const remember = (key, blob) => { idb.set(key, blob); const u = URL.createObjectURL(blob); mem.set(key, u); return u };
+const imageKey = (owner, id, photo, size) => ['v121', me?.uid, workspace, owner, id, size, photo].join('|');
+const remember = (key, blob) => { const u = URL.createObjectURL(blob); mem.set(key, u); return u };
 
-/** 取得單張預覽（size: 'thumb' | 'preview'），含記憶體與 IndexedDB 快取 */
+/** 取得單張預覽（size: 'thumb' | 'preview'），含當次工作階段的記憶體快取 */
 async function photoUrl(owner, id, photo, size = 'preview') {
-  const key = size + '|' + photo;
+  const key = imageKey(owner, id, photo, size);
   if (mem.has(key)) return mem.get(key);
-  if (size === 'thumb' && mem.has('preview|' + photo)) return mem.get('preview|' + photo);
+  if (size === 'thumb' && mem.has(imageKey(owner, id, photo, 'preview'))) return mem.get(imageKey(owner, id, photo, 'preview'));
   if (inflight.has(key)) return inflight.get(key);
   const job = (async () => {
-    const hit = await idb.get(key);
-    if (hit) { const u = URL.createObjectURL(hit); mem.set(key, u); return u }
     const f = await api('file', {owner, id, data: {photo, thumb: size === 'thumb'}});
     return remember(key, b64blob(f));
   })();
@@ -105,18 +104,16 @@ async function photoUrl(owner, id, photo, size = 'preview') {
 }
 
 /* 列表封面：IntersectionObserver 懶載入 + 每 6 張合併成一次 API 呼叫 */
-let noBatch = false, covQueue = [], covTimer, io;
+let noBatch = false, covQueue = [], covTimer, io, detailIO;
 function wantCover(el, v) {
   covQueue.push({el, v}); clearTimeout(covTimer); covTimer = setTimeout(flushCovers, 40);
 }
 function setCover(el, url) { if (el.isConnected) { el.src = url; el.classList.add('ready') } }
 async function flushCovers() {
-  const jobs = covQueue.splice(0), todo = [];
+  const jobs = covQueue.splice(0).filter(j => j.el.isConnected), todo = [];
   await Promise.all(jobs.map(async ({el, v}) => {
-    const key = 'thumb|' + v.cover, hit = mem.get(key) || mem.get('preview|' + v.cover);
+    const key = imageKey(v.company, v.id, v.cover, 'thumb'), hit = mem.get(key) || mem.get(imageKey(v.company, v.id, v.cover, 'preview'));
     if (hit) return setCover(el, hit);
-    const blob = await idb.get(key);
-    if (blob) { const u = URL.createObjectURL(blob); mem.set(key, u); return setCover(el, u) }
     todo.push({el, v});
   }));
   if (!todo.length) return;
@@ -129,50 +126,93 @@ async function flushCovers() {
       try {
         if (noBatch) throw Error('未知操作');
         const out = await api('files', {data: {items: part.map(j => ({owner: j.v.company, id: j.v.id, photo: j.v.cover}))}});
-        part.forEach(j => { const f = out[j.v.cover]; if (f) setCover(j.el, remember('thumb|' + j.v.cover, b64blob(f))) });
+        for (const j of part) { const f = out[j.v.cover]; try { if (!j.el.isConnected) continue; setCover(j.el, f ? remember(imageKey(j.v.company, j.v.id, j.v.cover, 'thumb'), b64blob(f)) : await photoUrl(j.v.company, j.v.id, j.v.cover, 'thumb')); } catch (e) { j.el.classList.add('ready') } }
       } catch (e) {
         if (/未知操作/.test(e.message)) noBatch = true;   // 後端尚未更新：退回逐張載入
-        for (const j of part) { try { setCover(j.el, await photoUrl(j.v.company, j.v.id, j.v.cover, 'thumb')) } catch (e2) {} }
+        for (const j of part) { try { if (j.el.isConnected) setCover(j.el, await photoUrl(j.v.company, j.v.id, j.v.cover, 'thumb')) } catch (e2) { j.el.classList.add('ready') } }
       }
     }
   }));
 }
 
-/* ---------- 儲存／下載（不跳轉） ----------
-   LINE 內建瀏覽器：把原圖放進「頁內儲存面板」→ 系統分享（存到相簿）或長按圖片儲存，全程留在本頁。
-   一般瀏覽器：直接觸發檔案下載。 */
+/* ---------- 圖片網址 / 儲存 ----------
+   照片存在 Google 雲端硬碟（資料夾為「知道連結即可檢視」），前端直接走 Google 圖片 CDN，不再經過 GAS 轉 base64。 */
+const driveId = fid => /^[A-Za-z0-9_-]{10,}$/.test(String(fid || '')) ? String(fid) : '';
+const gimg = (fid, size) => `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId(fid))}=${size}`;
+const thumbUrl = (fid, size) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId(fid))}&sz=${size}`;
+const dlUrl = fid => `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveId(fid))}`;
+const directUrls = (fid, size) => driveId(fid) ? [gimg(fid, size), thumbUrl(fid, size)] : [];
+function directImage(el, urls, fallback, loaded = () => {}) {
+  const pending = [...new Set(urls)];
+  const next = () => {
+    if (!el.isConnected) return;
+    if (!pending.length) { el.onerror = null; el.removeAttribute('src'); fallback(); return }
+    el.onload = () => { el.classList.add('ready'); loaded(el.src) };
+    el.onerror = next; el.src = pending.shift();
+  };
+  next();
+}
 function anchorDownload(blob, name) {
   const u = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = u; a.download = name; a.rel = 'noopener'; a.style.display = 'none';
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
-function saveBlobs(items) {
-  const isImg = i => /^image\//.test(i.blob.type), imgs = items.filter(isImg);
-  if (!inClient() || !imgs.length) {
-    items.forEach((i, k) => setTimeout(() => anchorDownload(i.blob, i.name), k * 400));
+function anchorLink(url) { const a = document.createElement('a'); a.href = url; a.rel = 'noopener'; a.style.display = 'none'; document.body.append(a); a.click(); a.remove() }
+function openPanel(html) {
+  const el = $('sheet'); el.hidden = false; document.body.classList.add('lock');
+  el.innerHTML = `<div class="sheet-card">${html}</div>`;
+  const close = () => { el.hidden = true; el.innerHTML = ''; document.body.classList.remove('lock') };
+  el.onclick = e => { if (e.target === el) close() };
+  return close;
+}
+/** items：{name, blob} 或 {name, srcs:[遠端圖網址…], dl:下載網址, getBlob:()=>Promise<Blob>} */
+async function saveItems(items) {
+  const isImg = i => i.blob ? /^image\//.test(i.blob.type) : true;
+  if (!inClient()) {                                   // 一般瀏覽器：直接下載，不經 JS、不佔記憶體
+    for (let k = 0; k < items.length; k++) {
+      const i = items[k];
+      if (i.blob) anchorDownload(i.blob, i.name); else if (i.dl) anchorLink(i.dl); else anchorDownload(await i.getBlob(), i.name);
+      if (k < items.length - 1) await sleep(700);
+    }
     return msg(items.length > 1 ? `已開始下載 ${items.length} 個檔案` : '已開始下載', 'ok');
   }
   items.filter(i => !isImg(i)).forEach(i => anchorDownload(i.blob, i.name));
-  openSheet(imgs);
+  const imgs = items.filter(isImg); if (imgs.length) openSheet(imgs);
 }
-function openSheet(imgs) {
-  const files = imgs.map(i => new File([i.blob], i.name, {type: i.blob.type || 'image/jpeg'})), canShare = !!navigator.canShare?.({files});
-  const el = $('sheet'); el.hidden = false; document.body.classList.add('lock');
-  el.innerHTML = `<div class="sheet-card"><h2>照片已備妥（${imgs.length} 張）</h2><div class="tip">${canShare ? '按「儲存到手機」選擇「儲存影像」；或' : ''}長按下方圖片，選「儲存影像／下載圖片」。不會離開此頁。</div><div class="sheet-body">${imgs.map(i => `<img src="${tmpUrl(i.blob)}" alt="${esc(i.name)}">`).join('')}</div><div class="row">${canShare ? '<button id="sheetShare" class="primary spacer">儲存到手機</button>' : ''}<button id="sheetClose" class="spacer">關閉</button></div></div>`;
-  const close = () => { el.hidden = true; el.innerHTML = ''; document.body.classList.remove('lock') };
+const saveBlobs = saveItems;
+/** LINE 內：頁內面板顯示原圖，長按儲存；或按鈕走系統分享（存到相簿），全程不離開本頁 */
+function openSheet(items) {
+  const close = openPanel(`<h2>照片已備妥（${items.length} 張）</h2><div class="tip">長按下方圖片，選「儲存影像／下載圖片」即可存到相簿，不會離開此頁。</div><div class="sheet-body" id="sheetBody"></div><div class="row"><button id="sheetShare" class="primary spacer" hidden>儲存到手機</button><button id="sheetClose" class="spacer">關閉</button></div>`);
+  const body = $('sheetBody');
+  items.forEach(it => {
+    const img = new Image(), srcs = [...(it.srcs || [])]; let tries = 0; img.alt = it.name;
+    const next = async () => {
+      if (tries++ > 4) return;
+      if (srcs.length) { img.src = srcs.shift(); return }
+      if (it.blob) { img.src = tmpUrl(it.blob); return }
+      try { it.blob = await it.getBlob(); img.src = tmpUrl(it.blob) } catch (e) { msg('部分照片讀取失敗', 'err') }
+    };
+    img.onerror = next; body.append(img); next();
+  });
   $('sheetClose').onclick = close;
-  el.onclick = e => { if (e.target === el) close() };
-  if (canShare) $('sheetShare').onclick = () => navigator.share({files}).catch(e => { if (e.name !== 'AbortError') msg('此環境無法開啟系統分享，請改用長按圖片儲存', 'err') });
-}
-
-/** 輸出 ZIP：只在一般瀏覽器提供；JSZip 於需要時才載入 */
-function loadJSZip() {
-  if (window.JSZip) return Promise.resolve();
-  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'; s.onload = res; s.onerror = () => rej(Error('ZIP 元件載入失敗')); document.head.append(s) });
+  let canShare = false; try { canShare = !!navigator.canShare?.({files: [new File([''], 'a.jpg', {type: 'image/jpeg'})]}) } catch (e) {}
+  if (!canShare) return;
+  const btn = $('sheetShare'); btn.hidden = false; let ready = false;
+  const fetchBlob = async it => it.blob || (it.blob = await (async () => { if (it.srcs?.length) { try { const r = await fetch(it.srcs[0]); if (r.ok) return await r.blob() } catch (e) {} } return it.getBlob() })());
+  btn.onclick = async () => {
+    if (!ready) {
+      btn.disabled = true; btn.textContent = '準備中…';
+      try { await Promise.all(items.map(fetchBlob)) } catch (e) { btn.disabled = false; btn.textContent = '儲存到手機'; return msg('無法準備檔案，請改用長按圖片儲存', 'err') }
+      ready = true; btn.disabled = false; btn.textContent = '按此儲存到手機';
+    }
+    const files = items.map(i => new File([i.blob], i.name, {type: i.blob.type || 'image/jpeg'}));
+    if (!navigator.canShare({files})) return msg('此環境無法分享這些檔案，請改用長按圖片儲存', 'err');
+    navigator.share({files}).catch(e => { if (!['AbortError', 'NotAllowedError'].includes(e.name)) msg('此環境無法開啟系統分享，請改用長按圖片儲存', 'err') });
+  };
 }
 
 /* ---------- 頁面框架 ---------- */
-function page(html) { screen++; clearTmp(); msg(); $('actbar').hidden = true; document.body.classList.remove('hasbar'); app.innerHTML = html; window.scrollTo(0, 0); return screen }
+function page(html) { screen++; io?.disconnect(); detailIO?.disconnect(); clearTmp(); msg(); $('actbar').hidden = true; document.body.classList.remove('hasbar'); app.innerHTML = html; window.scrollTo(0, 0); return screen }
 const skeleton = (title, n = 4) => `<h1>${title}</h1><div class="list">${Array.from({length: n}, () => '<div class="car"><div class="pic"></div><div class="info"><div class="sub">載入中…</div></div></div>').join('')}</div>`;
 function bind(id, fn) { const e = $(id); if (e) e.onclick = () => run(fn) }
 function run(fn) { Promise.resolve().then(fn).catch(e => msg(e.message || String(e), 'err')) }
@@ -194,7 +234,7 @@ function applyIdentity() {
   ws.onchange = () => { if (busy) { ws.value = workspace; return } workspace = ws.value; ls.set('ws:' + me.uid, workspace); menu(); run(inventory) };
   menu();
 }
-async function identity() { me = await api('whoami'); ls.set('me:' + me.uid, me); applyIdentity() }
+async function identity() { me = await api('whoami'); applyIdentity() }
 function menu(active = '') {
   nav.hidden = false;
   const items = [
@@ -214,14 +254,15 @@ async function boot() {
   if (!/^https:\/\//.test(C.API_URL) || !/^\d+-/.test(C.LIFF_ID)) throw Error('請先修改 config.js 的 LIFF_ID 與 API_URL');
   fetch(C.API_URL, {mode: 'no-cors'}).catch(() => {});            // 預熱 GAS，縮短冷啟動
   await liff.init({liffId: C.LIFF_ID});
-  if (!liff.isLoggedIn()) { liff.login(); return }
-  const sub = liff.getDecodedIDToken()?.sub, cached = sub && ls.get('me:' + sub);
-  if (cached) {                                                    // 先用上次身分秒開，背景再校對
-    me = cached; applyIdentity();
-    api('whoami').then(x => { if (JSON.stringify(x) !== JSON.stringify(me)) { me = x; ls.set('me:' + x.uid, x); applyIdentity() } }).catch(() => {});
-  } else await identity();
+  if (!liff.isLoggedIn()) { const q=new URLSearchParams(location.search), keep=new URLSearchParams(); ['invite','page','vehicle','owner'].forEach(k=>{if(q.has(k))keep.set(k,q.get(k))}); liff.login({redirectUri:location.origin+location.pathname+(keep.toString()?'?'+keep.toString():'')}); return }
+  try { Object.keys(localStorage).filter(k => /^ca:(me:|list:)/.test(k)).forEach(k => localStorage.removeItem(k)) } catch (e) {}
+  idb.clear(); // 清理舊版受保護圖片的持久快取
+  await identity(); // 先確認最新 LINE 權限，再進入車源或管理頁。
   const q = new URLSearchParams(location.search), invite = q.get('invite');
-  if (invite) return profile(invite);
+  if (invite) return joinByInvite(invite);
+  const dest = q.get('page');
+  if (dest === 'profile') return profile();
+  if (dest === 'platform') { if (me.platform) return platform(); profile(); return msg('無平台管理權限', 'err') }
   if (!workspace) return profile();
   const v = q.get('vehicle'), o = q.get('owner');
   if (v && o) {
@@ -230,15 +271,42 @@ async function boot() {
       try { await getDetail(o, v); $('workspace').value = workspace; menu(); return showDetail(o, v) } catch (e) {}
     }
     await inventory(); msg('此車輛未授權或已移除', 'err');
-  } else await inventory();
+  } else if (dest === 'new') { if (canEdit()) return form(); await inventory(); msg('僅管理員可新增車源', 'err') }
+  else if (dest === 'manage') { if (role() === 'owner') return management(); await inventory(); msg('僅車行負責人可管理', 'err') }
+  else { await inventory(); if (dest === 'search') $('query')?.focus() }
+}
+
+/* ---------- 邀請連結：開啟即以 LINE 身分自動綁定 ---------- */
+async function joinByInvite(code) {
+  page('<div class="boot"><div class="spinner"></div><p>正在加入車行…</p></div>');
+  try {
+    const r = await api('acceptInvite', {data: {code}});
+    await identity(); if (!me.memberships.some(m => m.id === r.company)) throw Error('車行授權已失效，請聯絡負責人'); workspace = r.company; ls.set('ws:' + me.uid, workspace); applyIdentity();
+    history.replaceState(null, '', location.pathname);
+    welcomeMember(r);
+  } catch (e) {
+    // Keep the invitation URL for retry on transient errors.
+    page(`<div class="panel"><h1>無法加入車行</h1><p>${esc(e.message)}</p><button id="joinRetry" class="primary full">重新嘗試</button><button id="joinExit" class="full">返回我的帳號</button></div>`);
+    bind('joinRetry', guard(() => joinByInvite(code)));
+    bind('joinExit', () => { history.replaceState(null, '', location.pathname); profile() });
+  }
 }
 
 /* ---------- 我的帳號 ---------- */
+function aliasInput(id,value){return `<label>自訂別名<input id="${id}" maxlength="20" autocomplete="nickname" value="${esc(value || '')}" placeholder="例如：小王、阿翔"></label>`}
+function welcomeMember(r) {
+  page(`<div class="panel account-welcome"><div class="account-symbol">${ICON.check}</div><h1>已加入 ${esc(r.name)}</h1><p class="small">LINE 身分已綁定，權限：${ROLE[r.role] || '一般業務'}</p>${aliasInput('welcomeAlias',r.alias || me.name)}<p class="small">預設使用 LINE 名稱或邀請時的稱呼，你可以自行更改。</p><button id="welcomeSave" class="primary full">儲存別名並進入車源</button><button id="welcomeContinue" class="full">使用目前別名</button></div>`);
+  bind('welcomeSave',guard(async()=>{await api('setMyAlias',{company:r.company,data:{alias:$('welcomeAlias').value.trim()}});await identity();await inventory();msg('別名已儲存','ok')}));
+  bind('welcomeContinue',inventory);
+}
+/* ---------- 我的帳號 ---------- */
 function profile(code = '') {
-  page(`<h1>我的帳號</h1><div class="panel"><strong>${esc(me.name || 'LINE 使用者')}</strong><p class="small">LINE User ID（提供給平台管理員或自行設定初始管理員）</p><input id="myId" readonly value="${esc(me.uid)}"><button id="copyId" class="full">複製 ID</button></div><div class="panel"><h2>加入車行</h2><input id="inviteCode" placeholder="一次性員工邀請碼" value="${esc(code)}"><button class="primary full" id="join">接受邀請</button></div>${workspace ? '' : '<p class="muted">尚未取得車行授權，無法觀看車源。</p>'}<button id="logout" class="full">重新登入</button>`);
+  const current = me.memberships.find(x => x.id === workspace), label=current?.alias || me.name || 'LINE 使用者';
+  page(`<h1>我的帳號</h1><div class="panel"><div class="account-head"><span class="avatar r-${current?.role || 'viewer'}">${esc([...label][0])}</span><div class="spacer"><strong>${esc(label)}</strong><div class="small">LINE：${esc(me.name || '未提供名稱')}</div></div>${current ? `<span class="badge r-${current.role}">${ROLE[current.role]}</span>` : ''}</div>${current ? `<p class="small">目前車行：${esc(current.name)}</p>${aliasInput('myAlias',label)}<button id="saveAlias" class="primary full">儲存我的別名</button><p class="small">別名只套用於目前車行，不會變更 LINE 個人名稱。</p>` : '<p class="muted">尚未加入車行，請向負責人索取邀請連結。</p>'}</div>${me.memberships.length ? `<div class="panel"><h2>已加入的車行</h2>${me.memberships.map(m=>`<div class="account-membership"><span>${esc(m.name)}</span><span class="badge r-${m.role}">${ROLE[m.role]}</span></div>`).join('')}</div>` : ''}<details class="panel"><summary>進階：LINE User ID／手動邀請碼</summary><p class="small">僅初始平台管理設定或舊邀請需要使用。</p><input id="myId" readonly value="${esc(me.uid)}"><button id="copyId" class="full">複製 ID</button><label style="margin-top:12px">舊邀請碼<input id="inviteCode" value="${esc(code)}"></label><button id="join" class="full">接受邀請</button></details><button id="logout" class="full">重新登入</button>`);
   setNav('nProfile');
+  bind('saveAlias',guard(async()=>{await api('setMyAlias',{company:current.id,data:{alias:$('myAlias').value.trim()}});await identity();profile();msg('別名已更新','ok')}));
   bind('copyId', async () => { try { await navigator.clipboard.writeText(me.uid); msg('已複製', 'ok') } catch (e) { $('myId').select(); msg('請長按複製 ID') } });
-  bind('join', guard(async () => { await api('acceptInvite', {data: {code: $('inviteCode').value.trim()}}); history.replaceState(null, '', location.pathname); await identity(); await inventory() }));
+  bind('join', guard(() => joinByInvite($('inviteCode').value.trim())));
   bind('logout', () => { liff.logout(); ls.clear(); idb.clear(); location.reload() });
 }
 
@@ -246,14 +314,11 @@ function profile(code = '') {
 let moreOpen = false;
 async function inventory() {
   setNav('nList');
-  const key = 'list:' + me.uid + ':' + workspace, cached = ls.get(key), y = listScroll; listScroll = 0;
-  const n = page(cached ? '' : skeleton('車源總表'));
-  if (cached) { all = cached; renderInventory(); window.scrollTo(0, y) }   // 先顯示上次資料，再背景更新
-  let fresh;
-  try { fresh = await api('list') } catch (e) { if (!cached) throw e; return msg('目前顯示的是上次的資料：' + e.message, 'err') }
+  const y = listScroll; listScroll = 0;
+  const n = page(skeleton('車源總表'));
+  const fresh = await api('list');
   if (n !== screen) return;
-  ls.set(key, fresh);
-  if (!cached || JSON.stringify(fresh) !== JSON.stringify(cached)) { all = fresh; const sy = window.scrollY; renderInventory(); window.scrollTo(0, cached ? sy : y) }
+  all = fresh; renderInventory(); window.scrollTo(0, y);
 }
 function renderInventory() {
   const uniq = f => [...new Set(all.map(f).filter(Boolean))].sort();
@@ -282,11 +347,13 @@ function drawList() {
   $('count').textContent = `共 ${list.length} 台`;
   const r = $('results'), shown = list.slice(0, fs.limit);
   r.className = 'list ' + (layout === 'grid' ? 'grid' : '');
-  r.innerHTML = shown.map((v, i) => `<article class="car" data-i="${i}" tabindex="0"><img class="pic ${v.cover ? '' : 'ready'}" data-i="${i}" alt=""><div class="info"><span class="status ${esc(status(v))}">${esc(status(v))}</span><div class="title">${esc(vehicleName(v))}</div><div class="sub">${miles(v.mileage)} · ${txt(v.cc)} cc · ${txt(v.color)}</div><div class="sub">${esc(v.companyName)}${v.location ? ' · ' + esc(v.location) : ''}${v.company !== workspace ? ' · 合作' : ''}</div>${priceHtml(v)}</div></article>`).join('') || '<div class="empty">沒有符合條件的車源<br><span class="small">調整上方篩選條件試試看</span></div>';
+  r.innerHTML = shown.map((v, i) => `<article class="car" data-i="${i}" tabindex="0"><img class="pic ${v.cover ? '' : 'ready'}" data-i="${i}" alt="" loading="lazy" decoding="async"><div class="info"><span class="status ${esc(status(v))}">${esc(status(v))}</span><div class="title">${esc(vehicleName(v))}</div><div class="sub">${miles(v.mileage)} · ${txt(v.cc)} cc · ${txt(v.color)}</div><div class="sub">${esc(v.companyName)}${v.location ? ' · ' + esc(v.location) : ''}${v.company !== workspace ? ' · 合作' : ''}</div>${priceHtml(v)}</div></article>`).join('') || '<div class="empty">沒有符合條件的車源<br><span class="small">調整上方篩選條件試試看</span></div>';
   $('more').hidden = list.length <= fs.limit;
-  io?.disconnect(); io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); const v = shown[+e.target.dataset.i]; if (v?.cover) wantCover(e.target, v) } }), {rootMargin: '400px'});
+  io?.disconnect(); const loadCover = (im, v) => { if (!v?.cover) return im.classList.add('ready'); directImage(im, directUrls(v.coverFid, 'w480'), () => wantCover(im, v)) };
+  io = typeof IntersectionObserver === 'function' ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); loadCover(e.target, shown[+e.target.dataset.i]) } }), {rootMargin: '400px'}) : null;
   r.querySelectorAll('article').forEach((el, i) => {
-    const v = shown[i]; io.observe(el.querySelector('img'));
+    const v = shown[i], im = el.querySelector('img');
+    if (io) io.observe(im); else loadCover(im, v);
     el.onclick = () => { listScroll = window.scrollY; run(() => showDetail(v.company, v.id)) };
     el.onkeydown = e => { if (e.key === 'Enter') el.click() };
   });
@@ -297,13 +364,10 @@ const detailCache = new Map();
 const getDetail = (o, id) => api('detail', {owner: o, id});
 async function showDetail(o, id) {
   setNav('nList');
-  const key = workspace + '|' + o + '|' + id, cached = detailCache.get(key);
-  const n = page(cached ? '' : '<div class="boot"><div class="spinner"></div><p>載入車輛…</p></div>');
-  if (cached) renderDetail(o, id, cached);
+  const n = page('<div class="boot"><div class="spinner"></div><p>載入車輛…</p></div>');
   const d = await getDetail(o, id);
   if (n !== screen) return;
-  detailCache.set(key, d);
-  if (!cached || JSON.stringify(d) !== JSON.stringify(cached)) renderDetail(o, id, d);
+  renderDetail(o, id, d);
 }
 function renderDetail(o, id, d) {
   const n = screen, v = d.vehicle, photos0 = d.photos.filter(p => p.kind === 'photo'), certs = d.photos.filter(p => p.kind === 'cert');
@@ -317,22 +381,35 @@ ${priceHtml(v, 'bigprice')}
 <p class="small">購入 ${txt(dateVal(v.purchase))}　成交 ${txt(dateVal(v.sold))}</p>
 <div class="panel"><h2>重點配備</h2><p>${txt(v.equipment)}</p><h2>備註</h2><p style="white-space:pre-wrap">${txt(v.notes)}</p>${v.panorama ? `<p><a href="${esc(v.panorama)}" target="_blank" rel="noopener noreferrer">開啟 360° 全景</a></p>` : ''}</div>
 ${yes(v.published) && v.status !== '已售出' && photos.length ? '<button id="share" class="primary full">製作分享圖卡</button>' : ''}
-<h2>照片（${photos.length}）</h2><div class="gallery" id="gallery">${photos.map((p, i) => `<div class="tile ${p.id === v.cover ? 'cover' : ''}"><img class="pic" data-i="${i}" id="g${i}" alt="照片 ${i + 1}">${d.canDownload ? `<button class="pick" data-sel="${i}" aria-pressed="false" aria-label="選取照片 ${i + 1}">${ICON.check}</button>` : ''}</div>`).join('') || '<p class="small">尚無照片</p>'}</div>
+<div class="row" style="margin:20px 0 8px"><h2 class="spacer" style="margin:0">照片（${photos.length}）</h2>${d.canDownload && v.status !== '已售出' && photos.length ? '<button id="album">分享相簿連結</button>' : ''}</div><div class="gallery" id="gallery">${photos.map((p, i) => `<div class="tile ${p.id === v.cover ? 'cover' : ''}"><img class="pic" data-i="${i}" id="g${i}" alt="照片 ${i + 1}" loading="lazy">${d.canDownload ? `<button class="pick" data-sel="${i}" aria-pressed="false" aria-label="選取照片 ${i + 1}">${ICON.check}</button>` : ''}</div>`).join('') || '<p class="small">尚無照片</p>'}</div>
 <h2>認證書</h2><div class="certlist">${certs.map((p, i) => `<button data-cert="${i}" ${d.canDownload ? '' : 'disabled'}>${ICON.file}<span>${esc(p.name)}</span></button>`).join('') || '<p class="small">無可見認證書</p>'}</div>${certs.length && inClient() ? '<p class="small">PDF 若無法在 LINE 內儲存，請按右上角「⋯」→ 以預設瀏覽器開啟。</p>' : ''}`;
   bind('back', inventory); bind('edit', () => form(v, d.photos)); bind('share', () => shareForm(d));
 
-  /* 載入圖片：先放封面縮圖當佔位，再以 3 條連線載入預覽圖 */
-  const urls = [], setImg = (i, u, low) => ['h', 'g'].forEach(k => { const el = $(k + i); if (el) { el.src = u; el.classList.toggle('low', !!low); el.classList.add('ready') } });
-  if (photos.length) { const low = mem.get('thumb|' + photos[0].id); if (low) setImg(0, low, true) }
-  let next = 0, failed = false;
-  const worker = async () => {
-    while (next < photos.length && screen === n) {
-      const i = next++;
-      try { const u = await photoUrl(o, id, photos[i].id, 'preview'); if (screen !== n) return; urls[i] = u; setImg(i, u, false) }
-      catch (e) { if (!failed && screen === n) { failed = true; msg('部分照片讀取失敗，可重新開啟車輛', 'err') } }
+  /* 圖片：直接走 Google 圖片 CDN；失敗（尚未公開／舊資料）才退回後端讀取 */
+  const urls = [], queue = [], fell = new Set();
+  const setImg = (i, u) => ['h', 'g'].forEach(k => { const el = $(k + i); if (el) { el.onerror = null; el.src = u; el.classList.add('ready') } });
+  let active = 0, failed = false;
+  function pump() {
+    while (active < 3 && queue.length && screen === n) {
+      const i = queue.shift(); active++;
+      photoUrl(o, id, photos[i].id, 'preview').then(u => { if (screen === n) { urls[i] = u; setImg(i, u) } })
+        .catch(() => { if (!failed && screen === n) { failed = true; msg('部分照片讀取失敗，可重新開啟車輛', 'err') } })
+        .finally(() => { active--; pump() });
     }
+  }
+  const fallback = i => { if (fell.has(i)) return; fell.add(i); photos[i].nopub = true; queue.push(i); pump() };
+  const startPhoto = (el, i, size) => {
+    const p = photos[i];
+    directImage(el, directUrls(p.pf, size), () => fallback(i), u => { if (screen === n && (!urls[i] || size === 'w1280')) urls[i] = u });
   };
-  Promise.all([worker(), worker(), worker()]);
+  detailIO = typeof IntersectionObserver === 'function' ? new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) { detailIO.unobserve(e.target); startPhoto(e.target, +e.target.dataset.i, e.target.id.startsWith('h') ? 'w1280' : 'w480') }
+  }), {rootMargin: '320px'}) : null;
+  photos.forEach((p, i) => {
+    const h = $('h' + i), g = $('g' + i);
+    [h, g].forEach(el => { el.decoding = 'async'; if (detailIO) detailIO.observe(el); else startPhoto(el, i, el === h ? 'w1280' : 'w480') });
+  });
+  pump();
   const car = $('car');
   if (car) car.onscroll = () => { $('cnt').textContent = (Math.round(car.scrollLeft / car.clientWidth) + 1) + ' / ' + photos.length };
 
@@ -342,7 +419,6 @@ ${yes(v.published) && v.status !== '已售出' && photos.length ? '<button id="s
   const closeViewer = () => { viewer.hidden = true; viewer.innerHTML = ''; document.body.classList.remove('lock') };
   function showV(i) {
     cur = (i + photos.length) % photos.length;
-    if (!urls[cur]) return msg('照片載入中，請稍候');
     if (viewer.hidden) {
       viewer.hidden = false; document.body.classList.add('lock');
       viewer.innerHTML = `<div class="bar"><button id="vClose">關閉</button><span class="spacer" id="vCnt" style="text-align:center"></span>${d.canDownload ? '<button id="vSave">存原圖</button>' : '<span style="width:72px"></span>'}</div><div class="stage"><img id="vImg" alt=""></div><div class="foot"><button id="vPrev">‹ 上一張</button><button id="vNext">下一張 ›</button></div>`;
@@ -352,38 +428,36 @@ ${yes(v.published) && v.status !== '已售出' && photos.length ? '<button id="s
       st.ontouchstart = e => sx = e.changedTouches[0].clientX;
       st.ontouchend = e => { const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 45) showV(cur + (dx < 0 ? 1 : -1)) };
     }
-    $('vImg').src = urls[cur]; $('vCnt').textContent = (cur + 1) + ' / ' + photos.length;
+    const vi = $('vImg'), target = cur, p = photos[target];
+    vi.removeAttribute('src');
+    directImage(vi, [...directUrls(p.pf, 'w1280'), ...(urls[target] ? [urls[target]] : [])], () => { photoUrl(o, id, p.id, 'preview').then(u => { if (!viewer.hidden && cur === target && screen === n) vi.src = u }).catch(() => msg('照片讀取失敗', 'err')) });
+    $('vCnt').textContent = (cur + 1) + ' / ' + photos.length;
   }
   app.querySelectorAll('.slide img').forEach(el => el.onclick = () => showV(+el.dataset.i));
 
-  /* 選取 / 下載（原圖） */
+  /* 選取 / 下載（原圖）：有 Drive 連結就直接下載，沒有才退回後端讀取 */
   const sel = new Set(), bar = $('actbar');
   const getFile = async p => b64blob(await api('file', {owner: o, id, data: {photo: p.id, original: true}}));
+  const origItem = p => { const ok = driveId(p.of) && !p.nopub; return {name: p.name, srcs: ok ? [gimg(p.of, 's0'), 'https://drive.google.com/uc?export=view&id=' + p.of] : [], dl: ok ? dlUrl(p.of) : '', getBlob: () => getFile(p)} };
   async function saveOriginals(ps) {
     if (!ps.length) throw Error('請先選取照片');
     const lim = inClient() ? 12 : 40;
-    if (ps.length > lim) throw Error(`一次最多 ${lim} 張，請分批選取`);
-    const out = [];
-    for (let i = 0; i < ps.length; i++) { msg(`取得原圖 ${i + 1}/${ps.length}`, 'sticky'); out.push({blob: await getFile(ps[i]), name: ps[i].name}) }
-    msg(); saveBlobs(out);
-  }
-  async function zip(ps) {
-    if (!ps.length) throw Error('請先選取照片');
-    if (ps.reduce((a, p) => a + Number(p.bytes), 0) > 100 * 1024 * 1024) throw Error('一次 ZIP 上限 100 MB，請分批勾選');
-    await loadJSZip(); const z = new JSZip();
-    for (let i = 0; i < ps.length; i++) { msg(`取得原圖 ${i + 1}/${ps.length}`, 'sticky'); z.file(`${String(i + 1).padStart(3, '0')}_${ps[i].name}`, await getFile(ps[i])) }
-    msg('打包中…', 'sticky'); anchorDownload(await z.generateAsync({type: 'blob', compression: 'STORE'}), vehicleName(v) + '.zip'); msg('ZIP 已開始下載', 'ok');
+    if (ps.length > lim) throw Error(`一次最多 ${lim} 張，請分批選取，或用「分享相簿連結」一次取得全部`);
+    const fresh = await getDetail(o, id); if (!fresh.canDownload) throw Error('目前無原圖下載權限');
+    const current = new Map(fresh.photos.filter(p => p.kind === 'photo').map(p => [p.id, p]));
+    if (ps.some(p => !current.has(p.id))) throw Error('照片已更新，請重新開啟車源');
+    await saveItems(ps.map(p => origItem({...current.get(p.id), nopub:p.nopub})));
   }
   const picked = () => photos.filter((p, i) => sel.has(i));
   function drawBar() {
-    bar.innerHTML = `<div class="grow"><b>${sel.size ? `已選 ${sel.size} 張` : '下載原圖'}</b><div class="small">${sel.size ? '' : '點照片右上角圓圈可多選'}</div></div>${sel.size ? '<button data-a="clear">清除</button><button data-a="sel" class="primary">儲存選取</button>' : '<button data-a="all" class="primary">儲存全部</button>'}${inClient() ? '' : '<button data-a="zip">ZIP</button>'}`;
+    bar.innerHTML = `<div class="grow"><b>${sel.size ? `已選 ${sel.size} 張` : '下載原圖'}</b><div class="small">${sel.size ? '' : '點照片右上角圓圈可多選'}</div></div>${sel.size ? '<button data-a="clear">清除</button><button data-a="sel" class="primary">儲存選取</button>' : '<button data-a="all" class="primary">儲存全部</button>'}`;
   }
   if (d.canDownload && photos.length) {
     bar.hidden = false; document.body.classList.add('hasbar'); drawBar();
     bar.onclick = e => {
       const a = e.target.closest('button')?.dataset.a; if (!a) return;
       if (a === 'clear') { sel.clear(); app.querySelectorAll('.pick').forEach(b => b.setAttribute('aria-pressed', 'false')); return drawBar() }
-      run(guard(() => a === 'zip' ? zip(sel.size ? picked() : photos) : saveOriginals(a === 'sel' ? picked() : photos)));
+      run(guard(() => saveOriginals(a === 'sel' ? picked() : photos)));
     };
   }
   $('gallery').onclick = e => {
@@ -391,12 +465,22 @@ ${yes(v.published) && v.status !== '已售出' && photos.length ? '<button id="s
     if (pk) { const i = +pk.dataset.sel, on = !sel.has(i); on ? sel.add(i) : sel.delete(i); pk.setAttribute('aria-pressed', String(on)); return drawBar() }
     const im = e.target.closest('img'); if (im) showV(+im.dataset.i);
   };
-  app.querySelectorAll('[data-cert]').forEach(e => e.onclick = () => run(guard(async () => { const p = certs[+e.dataset.cert]; msg('取得認證書…', 'sticky'); const blob = await getFile(p); msg(); saveBlobs([{blob, name: p.name}]) })));
+  app.querySelectorAll('[data-cert]').forEach(e => e.onclick = () => run(guard(async () => { const p = certs[+e.dataset.cert]; msg('取得認證書…', 'sticky'); const blob = await getFile(p); msg(); saveItems([{blob, name: p.name}]) })));
+  /* 相簿連結：一個網址就能讓對方在雲端硬碟「全選 → 下載」整台車的原圖 */
+  bind('album', guard(async () => {
+    msg('建立相簿連結…', 'sticky'); const {url} = await api('album', {owner: o, id}); msg();
+    let canLine = false; try { canLine = liff.isApiAvailable('shareTargetPicker') } catch (e) {}
+    const close = openPanel(`<h2>相簿連結</h2><div class="tip">拿到連結的人都能查看並下載這台車的原圖（在 Google 雲端硬碟開啟後可全選下載）。請只傳給需要的人。</div><input id="albumUrl" readonly value="${esc(url)}" style="margin:12px 0"><div class="row"><button id="aCopy" class="primary spacer">複製連結</button>${canLine ? '<button id="aLine" class="spacer">傳給 LINE 好友</button>' : ''}</div><div class="row" style="margin-top:8px"><button id="aOpen" class="spacer">在雲端硬碟開啟</button><button id="aClose" class="spacer">關閉</button></div>`);
+    $('aCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); msg('已複製連結', 'ok') } catch (e) { $('albumUrl').select(); msg('請長按複製連結') } };
+    if (canLine) $('aLine').onclick = () => liff.shareTargetPicker([{type: 'text', text: `${vehicleName(v)} 照片相簿\n${url}`}]).catch(e => msg(e.message, 'err'));
+    $('aOpen').onclick = () => liff.openWindow({url, external: true});
+    $('aClose').onclick = close;
+  }));
 }
 
 /* ---------- 新增 / 編輯車源 ---------- */
 const fieldDefs = [['brand', '廠牌', 'text'], ['model', '型號', 'text'], ['year', '年份', 'number'], ['cc', '排氣量（cc）', 'number'], ['color', '顏色', 'text'], ['mileage', '里程（萬 km）', 'number'], ['price', '開價（萬元）', 'number'], ['special', '特惠價（萬元）', 'number'], ['location', '在庫位子', 'text'], ['purchase', '購入日期', 'date'], ['sold', '成交日期', 'date'], ['panorama', '360 全景網址', 'url']];
-/** 解碼一次，同時產生 1280px 預覽圖與 480px 列表縮圖 */
+/** 產生 1280px 預覽圖（列表縮圖由 Google CDN 即時縮放，不必另外上傳） */
 async function makeImages(file) {
   const url = URL.createObjectURL(file);
   try {
@@ -405,7 +489,7 @@ async function makeImages(file) {
     const pc = draw(1280); let preview = await canvasBlob(pc, .8);
     if (preview.size > 1024 * 1024) preview = await canvasBlob(pc, .55);
     if (preview.size > 1024 * 1024) throw Error('預覽圖過大');
-    return {preview, thumb: await canvasBlob(draw(480), .7)};
+    return {preview};
   } finally { URL.revokeObjectURL(url) }
 }
 function form(v = {}, existing = []) {
@@ -450,7 +534,7 @@ function form(v = {}, existing = []) {
           f.state = '處理中'; redraw();
           const mime = f.file.type || (/\.hei[cf]$/i.test(f.file.name) ? 'image/heic' : '');
           const imgs = f.kind === 'photo' ? await makeImages(f.file) : null;
-          const p = await api('upload', {id: current.id, data: {photoId: f.id, kind: f.kind, name: f.file.name, mime, original: await data64(f.file), preview: imgs ? await data64(imgs.preview) : '', thumb: imgs ? await data64(imgs.thumb) : ''}});
+          const p = await api('upload', {id: current.id, data: {photoId: f.id, kind: f.kind, name: f.file.name, mime, original: await data64(f.file), preview: imgs ? await data64(imgs.preview) : ''}});
           f.state = '已保存'; if (!existing.some(z => z.id === p.id)) existing.push(p);
         } catch (e) { f.state = '失敗：' + e.message; bad++ }
         progress.value = ++i; redraw();
@@ -475,12 +559,53 @@ async function platform() {
   bind('create', guard(async () => { await api('createCompany', {data: {name: $('companyName').value, owner: $('ownerId').value}}); await identity(); await platform(); msg('已建立車行', 'ok') }));
   app.querySelectorAll('[data-company]').forEach(e => e.onclick = () => run(guard(async () => { const c = cs[Number(e.dataset.company)]; if (!confirm(`確定${yes(c.enabled) ? '停用' : '啟用'} ${c.name}？`)) return; await api('setCompany', {company: c.id, data: {enabled: !yes(c.enabled)}}); await identity(); await platform() })));
 }
+const ROLE = {owner: '負責人', admin: '管理員', viewer: '一般業務'}, RANK = {owner: 0, admin: 1, viewer: 2};
+const memberName = m => m.alias || m.lineName || '未命名（' + String(m.uid).slice(-6) + '）';
+const roleSeg = (id, cur) => `<div class="seg two" id="${id}"><button type="button" data-role="viewer" class="${cur === 'viewer' ? 'on' : ''}">一般業務</button><button type="button" data-role="admin" class="${cur === 'admin' ? 'on' : ''}">管理員</button></div>`;
+const wireSeg = id => { const g = $(id); g.onclick = e => { const b = e.target.closest('button'); if (!b) return; g.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)) } };
+const segVal = id => $(id).querySelector('.on').dataset.role;
+function openInvitePanel(code, alias, role) {
+  const link = 'https://liff.line.me/' + C.LIFF_ID + '/?invite=' + encodeURIComponent(code), co = me.memberships.find(x => x.id === workspace)?.name || '車行';
+  const text = `${alias ? alias + '，' : ''}邀請你加入「${co}」車源助手（${ROLE[role]}）。\n點連結、用 LINE 登入就會自動加入：\n${link}`;
+  let canLine = false; try { canLine = liff.isApiAvailable('shareTargetPicker') } catch (e) {}
+  const close = openPanel(`<h2>邀請連結已建立</h2><div class="tip">${alias ? `給：<b>${esc(alias)}</b>（${ROLE[role]}）。` : `角色：${ROLE[role]}。`}對方點開連結、用 LINE 登入就會自動加入，可自行更改別名。7 天內有效、限一人使用，請勿公開轉傳。</div><textarea id="invText" rows="4" readonly style="margin:12px 0">${esc(text)}</textarea><div class="row"><button id="iCopy" class="primary spacer">複製邀請連結</button>${canLine ? '<button id="iLine" class="spacer">傳給 LINE 好友</button>' : ''}</div><button id="iClose" class="full">關閉</button>`);
+  $('iCopy').onclick = async () => { try { await navigator.clipboard.writeText(link); msg('已複製邀請連結', 'ok') } catch (e) { $('invText').select(); msg('請長按複製') } };
+  if (canLine) $('iLine').onclick = () => liff.shareTargetPicker([{type: 'text', text}]).catch(e => msg(e.message, 'err'));
+  $('iClose').onclick = close;
+}
 async function management() {
   setNav('nManage');
-  const n = page(loading('車行管理')), [ms, ps] = await Promise.all([api('members'), api('partnerList')]); if (n !== screen) return;
-  app.innerHTML = `<h1>車行管理</h1><div class="panel"><h2>員工邀請</h2><select id="inviteRole"><option value="viewer">一般業務（唯讀）</option><option value="admin">管理員</option></select><button id="invite" class="primary full">建立 24 小時一次性邀請碼</button><pre id="inviteOut" hidden></pre></div><h2>員工權限</h2>${ms.map((m, i) => `<div class="panel"><div class="small">${esc(m.uid)}</div>${m.role === 'owner' ? '<strong>負責人</strong>' : `<select id="role${i}" style="margin-top:6px"><option value="viewer" ${m.role === 'viewer' ? 'selected' : ''}>一般業務</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>管理員</option></select><label class="check"><input id="enabled${i}" type="checkbox" ${yes(m.enabled) ? 'checked' : ''}>啟用</label><button data-member="${i}" class="full">儲存</button>`}</div>`).join('')}<h2>合作車行</h2>${ps.companies.map((c, i) => { const r = ps.relations.find(r => r.a === c.id || r.b === c.id), op = !r || r.status === 'ended' ? 'request' : r.status === 'active' ? 'end' : r.requester === workspace ? 'end' : 'accept'; return `<div class="panel row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">${esc({active: '合作中', pending: '待確認', ended: '已解除'}[r?.status] || '未合作')}</div></div><button data-partner="${i}" data-op="${op}">${{request: '提出合作', end: r?.status === 'active' ? '解除合作' : '取消邀請', accept: '接受合作'}[op]}</button></div>` }).join('') || '<p class="muted">尚無其他車行。</p>'}`;
-  bind('invite', guard(async () => { const x = await api('invite', {data: {role: $('inviteRole').value}}); const o = $('inviteOut'); o.hidden = false; o.textContent = x.code + '\nhttps://liff.line.me/' + C.LIFF_ID + '?invite=' + encodeURIComponent(x.code) }));
-  app.querySelectorAll('[data-member]').forEach(e => e.onclick = () => run(guard(async () => { const i = Number(e.dataset.member); await api('setMember', {data: {uid: ms[i].uid, role: $('role' + i).value, enabled: $('enabled' + i).checked}}); msg('權限已更新', 'ok') })));
+  const n = page(loading('車行管理')), [ms, ps, inv] = await Promise.all([api('members'), api('partnerList'), api('inviteList')]); if (n !== screen) return;
+  const list = [...ms].sort((a, b) => (yes(b.enabled) - yes(a.enabled)) || RANK[a.role] - RANK[b.role] || memberName(a).localeCompare(memberName(b), 'zh-TW'));
+  const cnt = r => ms.filter(m => m.role === r && yes(m.enabled)).length, off = ms.filter(m => !yes(m.enabled)).length;
+  const left = t => Math.max(1, Math.ceil((t - Date.now()) / 86400000));
+  app.innerHTML = `<h1>車行管理</h1>
+<div class="account-stats">${[['owner','負責人'],['admin','管理員'],['viewer','一般業務']].map(([r,t])=>`<div><b>${cnt(r)}</b><span>${t}</span></div>`).join('')}<div><b>${off}</b><span>已停用</span></div></div>
+<div class="panel"><h2>邀請同事加入</h2><div class="row account-invites"><button id="inviteViewer" class="primary spacer">＋ 一般業務連結</button><button id="inviteAdmin" class="spacer">＋ 管理員連結</button></div><p class="small">點一下即可建立一次性連結，對方使用 LINE 登入後自動加入。</p><details><summary>選填：預先指定別名</summary><input id="invAlias" maxlength="20" placeholder="留空則使用對方 LINE 名稱"></details>${inv.length ? `<h2 style="font-size:14px">等待加入（${inv.length}）</h2>${inv.map((x, i) => `<div class="row pend"><div class="spacer"><b>${esc(x.alias || '未命名')}</b> <span class="badge r-${x.role}">${ROLE[x.role]}</span><div class="small">剩 ${left(x.expires)} 天</div></div><button data-ishare="${i}">分享</button><button data-irevoke="${i}" class="danger">撤銷</button></div>`).join('')}` : ''}</div>
+<h2>成員管理（${ms.length}）</h2><div class="account-filter"><input id="memberQuery" type="search" placeholder="搜尋別名或 LINE 名稱"><select id="memberFilter" aria-label="篩選員工"><option value="all">全部成員</option><option value="owner">負責人</option><option value="admin">管理員</option><option value="viewer">一般業務</option><option value="off">已停用</option></select></div><p class="small">點選成員即可更改別名、權限、停權或移除。</p>
+<div class="members">${list.map((m, i) => `<div class="member ${yes(m.enabled) ? '' : 'off'}" data-member-row="${i}"><button class="mhead" data-toggle="${i}"><span class="avatar r-${m.role}">${esc([...memberName(m)][0])}</span><span class="mtext"><b>${esc(memberName(m))}</b><span class="small">${m.lineName ? 'LINE：' + esc(m.lineName) : '尚未同步 LINE 名稱'}</span></span><span class="badge r-${m.role}">${ROLE[m.role]}</span>${yes(m.enabled) ? '' : '<span class="badge off">已停用</span>'}</button><div class="medit" id="edit${i}" hidden><label>別名<input id="alias${i}" maxlength="20" value="${esc(m.alias || m.lineName || memberName(m))}" placeholder="例：小王"></label>${m.role === 'owner' ? '<p class="small">負責人不能變更權限或移除。</p>' : `<div class="small" style="margin-top:10px">權限（可隨時升級或降級）</div>${roleSeg('seg' + i, m.role)}<label class="check"><input id="enabled${i}" type="checkbox" ${yes(m.enabled) ? 'checked' : ''}>啟用此帳號（取消勾選＝暫停使用）</label>`}<div class="row" style="margin-top:8px"><button data-save="${i}" class="primary spacer">儲存</button>${m.role === 'owner' ? '' : `<button data-del="${i}" class="danger spacer">移除成員</button>`}</div></div></div>`).join('')}</div>
+<h2>合作車行</h2>${ps.companies.map((c, i) => { const r = ps.relations.find(r => r.a === c.id || r.b === c.id), op = !r || r.status === 'ended' ? 'request' : r.status === 'active' ? 'end' : r.requester === workspace ? 'end' : 'accept'; return `<div class="panel row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">${esc({active: '合作中', pending: '待確認', ended: '已解除'}[r?.status] || '未合作')}</div></div><button data-partner="${i}" data-op="${op}">${{request: '提出合作', end: r?.status === 'active' ? '解除合作' : '取消邀請', accept: '接受合作'}[op]}</button></div>` }).join('') || '<p class="muted">尚無其他車行。</p>'}`;
+  list.forEach((m, i) => { if (m.role !== 'owner') wireSeg('seg' + i) });
+  const issueInvite = r => guard(async () => {
+    const alias = $('invAlias').value.trim();
+    if (r === 'admin' && !confirm('管理員可以新增、修改本車行車源。確定建立管理員邀請連結？')) return;
+    const x = await api('invite', {data: {role:r, alias}}); await management(); openInvitePanel(x.code, alias, r);
+  });
+  bind('inviteViewer',issueInvite('viewer')); bind('inviteAdmin',issueInvite('admin'));
+  const filterMembers=()=>{const term=$('memberQuery').value.trim().toLowerCase(),r=$('memberFilter').value;app.querySelectorAll('[data-member-row]').forEach(el=>{const m=list[+el.dataset.memberRow];el.hidden=!( (r==='all'||(r==='off'?!yes(m.enabled):yes(m.enabled)&&m.role===r))&&(!term||[memberName(m),m.lineName,m.uid].join(' ').toLowerCase().includes(term)) )})};
+  $('memberQuery').oninput=filterMembers;$('memberFilter').onchange=filterMembers;
+  app.querySelectorAll('[data-ishare]').forEach(b => b.onclick = () => { const x = inv[+b.dataset.ishare]; openInvitePanel(x.code, x.alias, x.role) });
+  app.querySelectorAll('[data-irevoke]').forEach(b => b.onclick = () => run(guard(async () => { const x = inv[+b.dataset.irevoke]; if (!confirm(`撤銷「${x.alias || '未命名'}」的邀請？`)) return; await api('revokeInvite', {data: {code: x.code}}); await management(); msg('已撤銷', 'ok') })));
+  app.querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => { const e = $('edit' + b.dataset.toggle); e.hidden = !e.hidden });
+  app.querySelectorAll('[data-save]').forEach(b => b.onclick = () => run(guard(async () => {
+    const i = +b.dataset.save, m = list[i], owner = m.role === 'owner';
+    await api('setMember', {data: {uid: m.uid, alias: $('alias' + i).value.trim(), role: owner ? 'owner' : segVal('seg' + i), enabled: owner ? true : $('enabled' + i).checked}});
+    await identity(); await management(); msg('已儲存', 'ok');
+  })));
+  app.querySelectorAll('[data-del]').forEach(b => b.onclick = () => run(guard(async () => {
+    const m = list[+b.dataset.del]; if (!confirm(`確定移除「${memberName(m)}」？\n對方將無法再查看此車行的車源，需重新邀請才能加入。`)) return;
+    await api('removeMember', {data: {uid: m.uid}}); await management(); msg('已移除成員', 'ok');
+  })));
   app.querySelectorAll('[data-partner]').forEach(e => e.onclick = () => run(guard(async () => { const c = ps.companies[Number(e.dataset.partner)]; if (!confirm('確認合作操作：' + c.name)) return; await api('partner', {data: {other: c.id, op: e.dataset.op}}); await management() })));
 }
 
@@ -539,8 +664,11 @@ function drawCard(cv, im, v, o) {
 }
 async function shareForm(d) {
   const v = d.vehicle, n = page(loading('分享圖卡'));
-  const url = await photoUrl(v.company, v.id, v.cover, 'preview'); if (screen !== n) return;
-  const im = new Image(); im.src = url; await im.decode(); await (document.fonts?.ready); if (screen !== n) return;
+  const cover = d.photos.find(p => p.id === v.cover), im = new Image();
+  let url = ''; for (const u of directUrls(cover?.pf, 'w1280')) { try { const r = await fetch(u, {mode:'cors', credentials:'omit'}); if (r.ok && /^image\//.test(r.headers.get('content-type') || '')) { url = tmpUrl(await r.blob()); break } } catch (e) {} }
+  if (screen !== n) return;
+  try { if (!url) throw Error('直連不可讀'); im.src = url; await im.decode() } catch (e) { im.src = await photoUrl(v.company, v.id, v.cover, 'preview'); await im.decode() }
+  await (document.fonts?.ready); if (screen !== n) return;
   const o = {ratio: 1, contact: ls.get('contact') || '', special: has(v.special), full: false};
   app.innerHTML = `<div class="row"><button id="back">‹ 返回車輛</button></div><h1>分享圖卡</h1><canvas id="marketing"></canvas>
 <div class="panel"><label>圖卡比例<div class="seg" id="ratioSeg"><button data-r="1" class="on">1:1</button><button data-r=".8">4:5</button><button data-r=".5625">9:16</button></div></label><label style="margin-top:10px">業務聯絡方式（選填）<input id="contact" maxlength="60" placeholder="姓名／電話／LINE" value="${esc(o.contact)}"></label>${has(v.special) ? '<label class="check"><input type="checkbox" id="showSpecial" checked>顯示特惠價</label>' : ''}<label class="check"><input type="checkbox" id="fitFull">完整顯示照片（不裁切）</label></div>

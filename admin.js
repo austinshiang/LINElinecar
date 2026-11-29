@@ -15,6 +15,34 @@ function openInvitePanel({ code, alias, role, company }) {
 }
 
 const openOa = () => { try { liff.openWindow({ url: OA_URL, external: false }); } catch (e) { location.href = OA_URL; } };
+/* ───────── 合作車行邀請 ───────── */
+const partnerLink = code => 'https://liff.line.me/' + C.LIFF_ID + '?partner=' + encodeURIComponent(code);
+const partnerText = (code, company) => `「${company}」邀請你的車行建立車源合作。\n請由貴車行管理員點開連結並按「確認」：\n${partnerLink(code)}`;
+function openPartnerPanel(code, company) {
+  const text = partnerText(code, company);
+  const close = openPanel(`<h2>合作邀請連結已建立</h2><div class="tip">把連結傳給對方車行的管理員，對方點開並按「確認」即建立合作。7 天內有效，只能使用一次。</div><textarea id="invText" rows="4" readonly style="margin:10px 0">${esc(text)}</textarea><button id="iCopy" class="primary full">複製訊息</button>${liff.isApiAvailable && liff.isApiAvailable('shareTargetPicker') ? '<button id="iLine" class="full">用 LINE 傳送</button>' : ''}<button id="iClose" class="full">完成</button>`);
+  $('iCopy').onclick = () => copyText(text, $('invText'));
+  if ($('iLine')) $('iLine').onclick = () => liff.shareTargetPicker([{ type: 'text', text }]).catch(e => msg(e.message, 'err'));
+  $('iClose').onclick = close;
+}
+async function viewPartnerJoin(code) {
+  const n = begin(loadingHtml('合作邀請'));
+  const mine = S.me.memberships.filter(x => ['owner', 'admin'].includes(x.role));
+  let info; try { info = await api('partnerInfo', { data: { code } }); } catch (e) { if (stale(n)) return; app.innerHTML = `<h1>無法確認合作</h1><div class="panel"><p>${esc(e.message)}</p></div><button id="home" class="primary full">回到首頁</button>`; return bind('home', () => go(S.ws ? 'list' : 'me', true)); }
+  if (stale(n)) return;
+  if (!mine.length) { app.innerHTML = '<h1>無法確認合作</h1><div class="panel"><p>只有車行管理員可以確認合作邀請。請用車行管理員的 LINE 帳號開啟這個連結。</p></div><button id="home" class="primary full">回到首頁</button>'; return bind('home', () => go(S.ws ? 'list' : 'me', true)); }
+  const opts = mine.filter(x => x.id !== info.from);
+  app.innerHTML = `<h1>車行合作邀請</h1><div class="panel join"><div class="small">邀請你的車行合作的是</div><div class="jname">${esc(info.company)}</div>
+<p class="small">確認後，雙方會互相看到「已發布且允許共享」的車源（只能查看）。</p>
+${opts.length > 1 ? `<label>用哪一間車行確認？<select id="pc">${opts.map(x => `<option value="${esc(x.id)}" ${x.id === S.ws ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : opts.length ? `<p>你的車行：<b>${esc(opts[0].name)}</b></p>` : '<p class="small">你的帳號只屬於發出邀請的車行，無法與自己合作。</p>'}</div>
+${opts.length ? '<button id="ok" class="primary full">確認建立合作</button>' : ''}<button id="home" class="full">暫不處理</button>`;
+  bind('home', () => go(S.ws ? 'list' : 'me', true));
+  bind('ok', guard(async () => {
+    const c = $('pc') ? $('pc').value : opts[0].id;
+    const r = await api('partnerAccept', { company: c, data: { code } });
+    S.all = []; S.allAt = 0; detailCache.clear(); go('list', true); msg(`已與「${r.name}」建立合作`, 'ok');
+  }));
+}
 /* ───────── 點邀請連結加入 ───────── */
 async function viewJoin(code) {
   const n = begin(loadingHtml('加入車行'));
@@ -37,7 +65,7 @@ async function viewJoin(code) {
 /* ───────── 車行管理（僅負責人） ───────── */
 const mf = { tab: 'staff', q: '', role: 'all', open: '' };
 async function viewManage() {
-  if (!isOwner()) throw Error('僅車行負責人可使用車行管理');
+  if (!canEdit()) throw Error('只有車行管理員可以使用車行管理');
   const n = begin(loadingHtml('車行管理'));
   const [ms0, inv0, ps] = await Promise.all([api('members'), api('inviteList'), api('partnerList')]);
   if (stale(n)) return;
@@ -104,14 +132,18 @@ ${open ? `<div class="medit"><label>別名<span class="row" style="flex-wrap:now
   }
 
   function drawPartner() {
-    $('tabBody').innerHTML = `<p class="small">建立合作後，雙方會互相看到「已發布且允許共享」的車源，只能查看、不能修改對方資料。合作不會傳遞給第三方。</p>` + (ps.companies.map((c, i) => {
-      const r = ps.relations.find(r => r.a === c.id || r.b === c.id), op = !r || r.status === 'ended' ? 'request' : r.status === 'active' ? 'end' : r.requester === S.ws ? 'end' : 'accept';
-      return `<div class="panel row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">${esc({ active: '合作中', pending: r?.requester === S.ws ? '等待對方接受' : '對方邀請你合作', ended: '已解除' }[r?.status] || '未合作')}</div></div><button data-partner="${i}" data-op="${op}" class="${op === 'end' && r?.status === 'active' ? 'danger' : op === 'end' ? '' : 'primary'}">${{ request: '提出合作', end: r?.status === 'active' ? '解除合作' : '取消邀請', accept: '接受合作' }[op]}</button></div>`;
-    }).join('') || '<div class="empty">目前沒有其他車行可以合作</div>');
-    $('tabBody').querySelectorAll('[data-partner]').forEach(e => e.onclick = () => run(guard(async () => {
-      const c = ps.companies[+e.dataset.partner]; if (!confirm(`${e.textContent.trim()}：${c.name}？`)) return;
-      await api('partner', { data: { other: c.id, op: e.dataset.op } }); await viewManage(); msg('已更新合作關係', 'ok');
+    const d = new Date(); void d;
+    $('tabBody').innerHTML = `<p class="small">合作車行之間會互相看到「已發布且允許共享」的車源，只能查看、不能修改對方資料，合作不會傳遞給第三方。<br>做法：你產生合作邀請連結傳給對方車行的管理員，對方點開後按「確認」就會建立合作。</p>
+<button id="pInvite" class="primary full">產生合作邀請連結</button>
+<h2 style="margin-top:18px">合作中的車行</h2>${ps.partners.map((c, i) => `<div class="panel row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">合作中</div></div><button data-pend="${i}" class="danger">解除</button></div>`).join('') || '<div class="empty">目前沒有合作車行</div>'}
+${ps.codes.length ? `<h2 style="margin-top:18px">尚未使用的邀請連結</h2>${ps.codes.map((c, i) => `<div class="panel row"><div class="spacer small">${new Date(c.expires).toLocaleDateString('zh-TW')} 前有效</div><button data-pcopy="${i}">複製</button><button data-prev="${i}" class="danger">撤銷</button></div>`).join('')}` : ''}`;
+    $('pInvite').onclick = () => run(guard(async () => { const r = await api('partnerInvite'); openPartnerPanel(r.code, r.company); await viewManage(); mf.tab = 'partner'; }));
+    $('tabBody').querySelectorAll('[data-pend]').forEach(e => e.onclick = () => run(guard(async () => {
+      const c = ps.partners[+e.dataset.pend]; if (!confirm(`確定解除與「${c.name}」的合作？雙方將看不到彼此的車源。`)) return;
+      await api('partnerEnd', { data: { other: c.id } }); await viewManage(); msg('已解除合作', 'ok');
     })));
+    $('tabBody').querySelectorAll('[data-pcopy]').forEach(e => e.onclick = () => copyText(partnerText(ps.codes[+e.dataset.pcopy].code, co)));
+    $('tabBody').querySelectorAll('[data-prev]').forEach(e => e.onclick = () => run(guard(async () => { if (!confirm('撤銷這個邀請連結？')) return; await api('revokeInvite', { data: { code: ps.codes[+e.dataset.prev].code } }); await viewManage(); msg('已撤銷', 'ok'); })));
   }
   draw();
 }

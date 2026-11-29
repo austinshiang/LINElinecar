@@ -215,3 +215,14 @@ textarea[readonly]{background:#f6f8f6;font-size:14px;line-height:1.5}
 .age.ok{background:var(--mint);color:var(--green-d)}.age.amber{background:#fff1d6;color:#9a5b00}.age.red{background:#fde3e0;color:#b3261e}
 .line1 .right{margin-left:auto}
 .licbox{border:1px dashed var(--line);border-radius:12px;padding:10px;margin-top:8px}
+
+/* 列印模式 */
+.prg{margin:8px 0}.prg .chips{margin-top:4px;padding:0}
+.prlist{display:flex;flex-direction:column;gap:2px}.prrow{padding:6px 2px;min-height:40px}
+#printArea{display:none}
+@media print{
+  @page{size:A4;margin:0}
+  body.printing>*:not(#printArea),body>*:not(#printArea){display:none!important}
+  #printArea{display:block!important}
+  #printArea img{display:block;width:210mm;height:297mm;page-break-after:always;break-after:page}
+}

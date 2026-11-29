@@ -70,7 +70,7 @@ function renderInventory(opt = {}) {
   const hasPartners = new Set(S.all.map(v => v.company)).size > 1;
   fs.more = fs.more || !!(fs.brand || fs.owner || fs.location || fs.pmin || fs.pmax) || !!opt.focus;
   app.innerHTML = `<div class="stats" aria-label="${esc(cn)}統計">${[['stock', '目前在庫', ''], ['monthSold', '本月銷售', 'monthSold'], ['monthBought', '本月買入', 'monthBought'], ['yearSold', '今年銷售', 'yearSold']].map(([k, t, p]) => `<button class="stat ${fs.period && fs.period === p ? 'on' : ''}" data-stat="${k}"><b>${c[k]}</b><span>${t}</span></button>`).join('')}</div>
-<div class="stick"><div class="searchbar"><div class="search">${ICON.search}<input id="query" type="search" enterkeyhint="search" placeholder="搜尋車型、年份、配備" value="${esc(fs.query)}"></div><button id="filterBtn" class="iconbtn ${fs.more ? 'on' : ''}" aria-label="更多篩選">${ICON.filter}</button><button id="toggle" class="iconbtn" aria-label="切換顯示">${S.layout === 'list' ? ICON.grid : ICON.rows}</button></div>
+<div class="stick"><div class="searchbar"><div class="search">${ICON.search}<input id="query" type="search" enterkeyhint="search" placeholder="搜尋車型、年份、配備" value="${esc(fs.query)}"></div><button id="filterBtn" class="iconbtn ${fs.more ? 'on' : ''}" aria-label="更多篩選">${ICON.filter}</button><button id="printBtn" class="iconbtn" aria-label="列印模式">${ICON.print}</button><button id="toggle" class="iconbtn" aria-label="切換顯示">${S.layout === 'list' ? ICON.grid : ICON.rows}</button></div>
 <div class="chips">${fs.period ? `<button class="chip on" id="clearPeriod">${PERIODS[fs.period]} ✕</button>` : ''}${st.map(([v, t]) => `<button class="chip ${!fs.period && fs.status === v ? 'on' : ''}" data-st="${v}">${t}</button>`).join('')}</div></div>
 <div class="filters" id="moreFilters" ${fs.more ? '' : 'hidden'}>
 <select id="brandFilter">${opts(uniq(v => v.brand).map(x => [x, x]), fs.brand, '全部廠牌')}</select>
@@ -93,6 +93,7 @@ ${hasPartners ? `<select id="ownerFilter">${opts([...new Map(S.all.map(v => [v.c
   if ($('clearPeriod')) $('clearPeriod').onclick = () => { fs.period = ''; renderInventory(); };
   $('filterBtn').onclick = () => { fs.more = !fs.more; $('moreFilters').hidden = !fs.more; $('filterBtn').classList.toggle('on', fs.more); };
   $('resetF').onclick = () => { Object.assign(fs, { query: '', brand: '', owner: '', location: '', status: 'active', sort: 'ageNew', pmin: '', pmax: '', period: '', limit: 20 }); renderInventory(); };
+  $('printBtn').onclick = () => openPrint();
   $('toggle').onclick = () => { S.layout = S.layout === 'list' ? 'grid' : 'list'; ls.set('layout', S.layout); $('toggle').innerHTML = S.layout === 'list' ? ICON.grid : ICON.rows; drawList(); };
   $('more').onclick = () => { fs.limit += 20; drawList(); };
   moreObs?.disconnect(); moreObs = new IntersectionObserver(es => { const m = $('more'); if (!m) return moreObs.disconnect(); if (es[0].isIntersecting && !m.hidden) { fs.limit += 20; drawList(); } }, { rootMargin: '600px' }); moreObs.observe($('sentinel'));

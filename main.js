@@ -3,9 +3,9 @@
 const ROUTES = {
   list: () => viewInventory(), search: () => viewInventory({ focus: true }),
   car: (o, id) => viewDetail(o, id), new: () => viewNew(), edit: id => viewEdit(id), share: (o, id) => viewShare(o, id),
-  manage: () => viewManage(), me: () => viewMe(), platform: () => viewPlatform(), join: code => viewJoin(code)
+  manage: () => viewManage(), me: () => viewMe(), platform: () => viewPlatform(), join: code => viewJoin(code), partner: code => viewPartnerJoin(code)
 };
-const NAV_OF = { list: 'list', car: 'list', edit: 'list', share: 'list', search: 'search', new: 'new', manage: 'manage', me: 'me', platform: 'platform', join: 'me' };
+const NAV_OF = { list: 'list', car: 'list', edit: 'list', share: 'list', search: 'search', new: 'new', manage: 'manage', me: 'me', platform: 'platform', join: 'me', partner: 'me' };
 
 function go(path, replace) {
   const h = '#/' + path;
@@ -17,7 +17,7 @@ function back() { if (S.depth > 0 && history.length > 1) history.back(); else go
 function buildNav(active) {
   const items = [
     S.ws && ['list', '車源', ICON.list], S.ws && ['search', '搜尋', ICON.search], canEdit() && ['new', '新增', ICON.plus],
-    isOwner() && ['manage', '車行', ICON.store], ['me', '我的', ICON.user], S.me?.platform && ['platform', '平台', ICON.cog]
+    canEdit() && ['manage', '車行', ICON.store], ['me', '我的', ICON.user], S.me?.platform && ['platform', '平台', ICON.cog]
   ].filter(Boolean);
   nav.hidden = false; nav.dataset.n = items.length;
   nav.innerHTML = items.map(([k, t, ic]) => `<button data-nav="${k}" class="${k === active ? 'on' : ''}">${ic}<span>${t}</span></button>`).join('');
@@ -37,7 +37,7 @@ function route() {
   if (!S.me) return;
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent), name = parts.shift() || 'list';
   buildNav(NAV_OF[name] || 'list');
-  if (!S.ws && !['me', 'join', 'platform'].includes(name)) {
+  if (!S.ws && !['me', 'join', 'platform', 'partner'].includes(name)) {
     begin('<h1>歡迎使用車源助手</h1><div class="panel"><p>你還沒有加入任何車行。</p><p class="small">請向車行負責人索取邀請連結，用 LINE 點開就會自動加入。</p></div><button id="toMe" class="primary full">前往我的帳號</button>');
     return bind('toMe', () => go('me'));
   }
@@ -52,8 +52,9 @@ function readParams() {
 }
 function paramsToHash(q) {
   if (q.get('invite')) return '#/join/' + encodeURIComponent(q.get('invite'));
+  if (q.get('partner')) return '#/partner/' + encodeURIComponent(q.get('partner'));
   if (q.get('vehicle') && q.get('owner')) return `#/car/${encodeURIComponent(q.get('owner'))}/${encodeURIComponent(q.get('vehicle'))}`;
-  const p = q.get('page'); return p && ROUTES[p] && !['car', 'edit', 'share', 'join'].includes(p) ? '#/' + p : '';
+  const p = q.get('page'); return p && ROUTES[p] && !['car', 'edit', 'share', 'join', 'partner'].includes(p) ? '#/' + p : '';
 }
 
 async function boot() {

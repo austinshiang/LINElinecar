@@ -22,7 +22,7 @@ const miles = n => has(n) ? fmt(n) + ' 萬 km' : '未填';
 const vehicleName = v => [v.year, v.brand, v.model].filter(Boolean).join(' ') || '未命名車輛';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const todayStr = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const OA_URL = /^@[\w.-]{3,}$/.test(C.OA_ID || '') ? 'https://line.me/R/ti/p/%40' + C.OA_ID.slice(1) : '';
 /* 在庫天數提醒：2 個月內正常、4 個月起注意、6 個月起警示 */
 const ageLevel = d => d === '' ? '' : d >= 180 ? 'red' : d >= 120 ? 'amber' : d <= 60 ? 'ok' : 'mid';
@@ -91,7 +91,7 @@ function openPanel(html) {
 
 /* ───────── 呼叫後端 ───────── */
 let liffReadyResolve; const liffReady = new Promise(r => liffReadyResolve = r);
-const READ = new Set(['init', 'whoami', 'list', 'detail', 'file', 'members', 'inviteList', 'inviteInfo', 'partnerList', 'platformList']);
+const READ = new Set(['init', 'whoami', 'list', 'detail', 'file', 'members', 'inviteList', 'inviteInfo', 'partnerInfo', 'partnerList', 'platformList']);
 async function fetchPost(body) {
   const r = await fetch(C.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body, redirect: 'follow', credentials: 'omit' });
   if (!r.ok) throw Error('API HTTP ' + r.status);

@@ -22,7 +22,7 @@ function renderDetail(o, id, d, n) {
 ${photos.length ? `<div class="herowrap"><div class="carousel" id="car">${photos.map((p, i) => `<div class="slide"><img data-i="${i}" alt="照片 ${i + 1}" ${i ? 'loading="lazy"' : ''}></div>`).join('')}</div><span class="counter" id="cnt">1 / ${photos.length}</span></div>` : '<div class="nophoto">尚無照片</div>'}
 <div class="vhead"><div class="line1"><span class="status ${esc(stText)}">${esc(stText)}</span>${v.company !== S.ws ? '<span class="tag">合作車行</span>' : ''}</div><h1>${esc(vehicleName(v))}</h1><div class="sub">${esc(v.companyName)} · 編碼 ${esc(v.id)}</div></div>
 ${priceHtml(v, 'bigprice')}
-<div class="specs">${[['年份', v.year], ['里程', miles(v.mileage)], ['排氣量', has(v.cc) ? v.cc + ' cc' : ''], ['顏色', v.color], ['在庫位子', v.location], ['在庫天數', days === '' ? '' : days + ' 天']].map(([k, x]) => `<div><span class="small">${k}</span><b>${txt(x)}</b></div>`).join('')}</div>
+<div class="specs">${[['年份', v.year], ['里程', miles(v.mileage)], ['排氣量', has(v.cc) ? v.cc + ' cc' : ''], ['顏色', v.color], ['在庫位子', v.location], ['在庫天數', days === '' ? '' : days + ' 天']].map(([k, x]) => `<div><span class="small">${k}</span><b>${(k === '在庫天數' && days !== '' ? ageHtml(days) : txt(x))}</b></div>`).join('')}</div>
 <p class="small">購入 ${txt(v.purchase)}　成交 ${txt(v.sold)}</p>
 <div class="panel"><h2>重點配備</h2><p class="pre">${txt(v.equipment)}</p><h2>備註</h2><p class="pre">${txt(v.notes)}</p>${v.panorama ? `<a class="btnlink" href="${esc(v.panorama)}" target="_blank" rel="noopener noreferrer">開啟 360° 全景</a>` : ''}</div>
 ${v.status !== '已售出' && photos.length ? '<button id="share" class="primary full">製作行銷圖卡</button>' : ''}
@@ -30,7 +30,7 @@ ${v.status !== '已售出' && photos.length ? '<button id="share" class="primary
 ${photos.length ? `<div class="gallery" id="gallery">${photos.map((p, i) => `<div class="tile" data-i="${i}"><img class="pic" alt="照片 ${i + 1}"><span class="tick">${ICON.check}</span></div>`).join('')}</div>` : ''}
 ${!d.canDownload && photos.length ? '<p class="small">已售出車輛的原圖僅管理員可下載。</p>' : ''}
 ${albumOk ? '<button id="album" class="full">分享相簿連結（對方在雲端硬碟全選下載）</button>' : ''}
-<h2>認證書</h2><div class="certlist">${certs.map((p, i) => `<button data-cert="${i}">${ICON.file}<span>${esc(p.name)}</span></button>`).join('') || '<p class="small">無可見認證書</p>'}</div>`;
+<h2>認證書／行照</h2><div class="certlist">${certs.map((p, i) => `<button data-cert="${i}">${ICON.file}<span>${p.slot === '行照' ? '行照' + (p.hidden ? '（已隱藏，僅管理員可見）' : '') : esc(p.name)}</span></button>`).join('') || '<p class="small">無可見文件</p>'}</div>`;
 
   bind('back', () => back()); bind('edit', () => go('edit/' + id)); bind('share', () => go(`share/${o}/${id}`));
 

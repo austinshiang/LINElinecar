@@ -22,6 +22,10 @@ const miles = n => has(n) ? fmt(n) + ' 萬 km' : '未填';
 const vehicleName = v => [v.year, v.brand, v.model].filter(Boolean).join(' ') || '未命名車輛';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const todayStr = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
+/* 在庫天數提醒：2 個月內正常、4 個月起注意、6 個月起警示 */
+const ageLevel = d => d === '' ? '' : d >= 180 ? 'red' : d >= 120 ? 'amber' : d <= 60 ? 'ok' : 'mid';
+const ageLabel = d => ({ red: '警示', amber: '注意', ok: '', mid: '' }[ageLevel(d)] || '');
+const ageHtml = d => d === '' ? '' : `<span class="age ${ageLevel(d)}">${d} 天${ageLabel(d) ? '・' + ageLabel(d) : ''}</span>`;
 const daysIn = v => v.purchase ? Math.max(0, Math.floor((new Date((v.status === '已售出' && v.sold) ? v.sold : todayStr()) - new Date(v.purchase)) / 864e5)) : '';
 const slotRank = p => { const i = SLOTS.indexOf(p.slot); return i < 0 ? 99 : i; };
 const ls = {

@@ -53,7 +53,8 @@ const thumbOf = file => (thumbChain = thumbChain.then(() => drawScaled(file, 200
 function renderForm(v, existing) {
   let cur = v, queue = [], busy = false, batch = [], wake = null;
   let ex = existing.filter(p => p.kind === 'photo').map(p => ({ ...p, remove: false, slot0: p.slot }));
-  let cx = existing.filter(p => p.kind === 'cert').map(p => ({ ...p, remove: false }));
+  let cx = existing.filter(p => p.kind === 'cert' && p.slot !== '行照').map(p => ({ ...p, remove: false }));
+  let lic = existing.find(p => p.kind === 'cert' && p.slot === '行照') || null, licHide0 = lic ? !!lic.hidden : true, licRemove = false;
 
   app.innerHTML = `<h1>${v.id ? '編輯車源' : '新增車源'}</h1>
 <div class="panel two">${v.id ? `<div class="span2 small">車輛編碼：<b>${esc(v.id)}</b></div>` : '<label class="span2">車輛編碼（留白自動產生）<input id="f_id" maxlength="40" placeholder="例：V2611-001"></label>'}
@@ -66,8 +67,10 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
 <p class="small">建議拍：車頭、車尾、儀表板、內裝、左右側、引擎室。順序不拘、沒拍齊也沒關係；第一張預設是封面，可點「設為封面」更換。</p>
 <div class="pgrid" id="pgrid"></div></div>
 <div class="panel"><h2>認證書</h2><input type="file" id="certPick" multiple accept="image/*,application/pdf" hidden><button id="certBtn" class="full">選擇認證書（圖片或 PDF）</button><div id="certList"></div></div>
+<div class="panel"><h2>行照</h2><input type="file" id="licPick" accept="image/*,application/pdf" hidden><button id="licBtn" class="full">選擇行照（圖片或 PDF，只留最新一份）</button><div id="licBox"></div>
+<label class="check"><input type="checkbox" id="licHide">隱藏行照（只有本車行管理員看得到）</label></div>
 <div class="bar" id="upBar" hidden><i></i></div>
-<button id="go" class="primary full">${v.id ? '儲存並更新' : '上傳並發布'}</button><button id="cancel" class="full">返回</button>`;
+<button id="go" class="primary full">${v.id ? '儲存並更新' : '上傳並發布'}</button><button id="cancel" class="full">返回</button>${v.id ? '<button id="del" class="danger full" style="margin-top:18px">刪除這台車</button>' : ''}`;
 
   const photoItems = () => [...ex.filter(x => !x.remove), ...queue.filter(q => q.kind === 'photo')];
   const setCover = item => photoItems().forEach(o => { o.slot = o === item ? '封面' : (o.slot === '封面' ? '其他' : o.slot); });
@@ -84,11 +87,20 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
     $('pgrid').querySelectorAll('[data-q-cover]').forEach(b => b.onclick = () => { if (!busy) { setCover(queue.find(q => q.id === b.dataset.qCover)); drawLists(); } });
     $('pgrid').querySelectorAll('[data-q-del]').forEach(b => b.onclick = () => { if (!busy) { queue = queue.filter(q => q.id !== b.dataset.qDel); drawLists(); } });
     $('certList').innerHTML = cx.map((x, i) => `<div class="prow ${x.remove ? 'rm' : ''}"><span class="pthumb ficon">${ICON.file}</span><div class="pmeta"><div class="small pname">${esc(x.name)}</div></div><button data-cx-del="${i}" class="${x.remove ? '' : 'danger'}">${x.remove ? '還原' : '刪除'}</button></div>`).join('')
-      + queue.filter(q => q.kind === 'cert').map(q => `<div class="prow"><span class="pthumb ficon">${ICON.file}</span><div class="pmeta"><div class="small pname">${esc(q.file.name)}</div><div class="small" data-st="${q.id}">${esc(q.state)}</div></div>${busy ? '' : `<button data-q-del="${q.id}">移除</button>`}</div>`).join('');
+      + queue.filter(q => q.kind === 'cert' && !q.lic).map(q => `<div class="prow"><span class="pthumb ficon">${ICON.file}</span><div class="pmeta"><div class="small pname">${esc(q.file.name)}</div><div class="small" data-st="${q.id}">${esc(q.state)}</div></div>${busy ? '' : `<button data-q-del="${q.id}">移除</button>`}</div>`).join('');
     $('certList').querySelectorAll('[data-cx-del]').forEach(b => b.onclick = () => { if (!busy) { const x = cx[+b.dataset.cxDel]; x.remove = !x.remove; drawLists(); } });
     $('certList').querySelectorAll('[data-q-del]').forEach(b => b.onclick = () => { if (!busy) { queue = queue.filter(q => q.id !== b.dataset.qDel); drawLists(); } });
   }
 
+  const licQ = () => queue.find(q => q.lic);
+  function drawLic() {
+    const q = licQ(), has = q || (lic && !licRemove);
+    $('licBox').innerHTML = has ? `<div class="licbox prow" style="border:0"><span class="pthumb ficon">${ICON.file}</span><div class="pmeta"><div class="small pname">${esc(q ? q.file.name : lic.name)}</div><div class="small" ${q ? `data-st="${q.id}"` : ''}>${q ? esc(q.state) : '已上傳'}</div></div>${busy ? '' : '<button id="licDel" class="danger">移除</button>'}</div>` : '<p class="small">尚未上傳行照</p>';
+    if ($('licDel')) $('licDel').onclick = () => { if (busy) return; if (q) queue = queue.filter(z => z !== q); else licRemove = true; drawLic(); };
+  }
+  $('licHide').checked = licHide0; $('licBtn').onclick = () => $('licPick').click();
+  $('licPick').onchange = e => { const file = e.target.files[0]; e.target.value = ''; if (!file || busy) return; queue = queue.filter(q => !q.lic); queue.push({ id: uid(), file, kind: 'cert', lic: true, slot: '', state: '待上傳', thumb: '' }); drawLic(); };
+  drawLic();
   function addFiles(files, kind) {
     if (busy) return; const fresh = [];
     for (const file of files) {
@@ -122,7 +134,7 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
         const mime = (blob.type || mimeOf(q.file) || (q.kind === 'photo' ? 'image/jpeg' : '')).toLowerCase();
         if (!mime) throw Object.assign(Error('無法辨識檔案格式'), { final: true });
         const b64 = await data64(blob); setState(q, '上傳中…');
-        await api('upload', { id: cur.id, data: { photoId: q.id, kind: q.kind, slot: q.kind === 'photo' ? q.slot : '', name: q.file.name || 'photo.jpg', mime, b64 } },
+        await api('upload', { id: cur.id, data: { photoId: q.id, kind: q.kind, slot: q.kind === 'photo' ? q.slot : (q.lic ? '行照' : ''), hidden: q.lic ? $('licHide').checked : undefined, name: q.file.name || 'photo.jpg', mime, b64 } },
           { progress: f => { q.pct = f; overall(); } });
         q.pct = 1; q.done = true; setState(q, '✓'); overall(); return;
       } catch (e) { lastErr = e; if (e.final || e.code === 'AUTH') break; await sleep(800 * attempt); }
@@ -153,7 +165,8 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
       const slots = {}, remove = [];
       ex.forEach(p => { if (p.remove) remove.push(p.id); else if (p.slot !== p.slot0) slots[p.id] = p.slot; });
       remove.push(...cx.filter(c => c.remove).map(c => c.id));
-      if (remove.length || Object.keys(slots).length) after = { slots, remove };
+      const hide = {}; if (lic && !licQ()) { if (licRemove) remove.push(lic.id); else if ($('licHide').checked !== licHide0) hide[lic.id] = $('licHide').checked; }
+      if (remove.length || Object.keys(slots).length || Object.keys(hide).length) after = { slots, remove, hide };
       batch = pend; let next = 0, finished = 0;
       const worker = async () => {
         while (next < pend.length) {
@@ -162,9 +175,9 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
           finished++; msg(`上傳中 ${finished} / ${pend.length}`, 'sticky');
         }
       };
-      await Promise.all([worker(), worker()]);
+      await worker(); // 一次一個：避免手機頻寬與 Apps Script 同時處理太多造成逾時
       // 先上傳新照片、最後才整理舊照片，這樣不會因為中途失敗而把舊照片刪光
-      if (after) { try { await api('managePhotos', { id: cur.id, data: after }); ex = ex.filter(p => !p.remove); ex.forEach(p => p.slot0 = p.slot); cx = cx.filter(c => !c.remove); } catch (e) { failed.push({ file: { name: '整理舊照片／封面' }, err: e.message }); } }
+      if (after) { try { await api('managePhotos', { id: cur.id, data: after }); ex = ex.filter(p => !p.remove); ex.forEach(p => p.slot0 = p.slot); cx = cx.filter(c => !c.remove); if (lic && licRemove) lic = null; licHide0 = $('licHide').checked; } catch (e) { failed.push({ file: { name: '整理舊照片／封面' }, err: e.message }); } }
       queue = queue.filter(q => !q.done); detailCache.clear(); S.allAt = 0;
     } finally {
       msg(); window.removeEventListener('beforeunload', leaveGuard); keepAwake(false);
@@ -184,5 +197,10 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
       $('dView').onclick = view;
     }
   }
+  bind('del', guard(async () => {
+    if (!cur.id || busy) return;
+    if (!confirm(`確定刪除「${vehicleName(cur)}」（${cur.id}）？\n車輛資料與已上傳的照片都會移除，無法復原。`)) return;
+    msg('刪除中…', 'sticky'); await api('deleteVehicle', { id: cur.id }); detailCache.clear(); S.allAt = 0; msg('已刪除', 'ok'); go('list', true);
+  }));
   bind('go', submit); bind('cancel', () => { if (!busy) back(); });
 }

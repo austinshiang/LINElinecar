@@ -210,3 +210,8 @@ textarea[readonly]{background:#f6f8f6;font-size:14px;line-height:1.5}
 .doneBox{text-align:center;padding:6px 4px 2px}.doneBox .col{display:flex;flex-direction:column;gap:8px;margin-top:14px}
 .doneIcon{width:58px;height:58px;border-radius:50%;background:var(--green);color:#fff;font-size:32px;font-weight:800;display:grid;place-items:center;margin:4px auto 10px}
 .doneIcon.warn{background:#e0892b}
+
+.age{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;background:#eef1ef;color:#59655e;margin-left:auto}
+.age.ok{background:var(--mint);color:var(--green-d)}.age.amber{background:#fff1d6;color:#9a5b00}.age.red{background:#fde3e0;color:#b3261e}
+.line1 .right{margin-left:auto}
+.licbox{border:1px dashed var(--line);border-radius:12px;padding:10px;margin-top:8px}

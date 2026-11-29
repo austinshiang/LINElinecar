@@ -1,11 +1,11 @@
 'use strict';
 /* 車源總表：計數器、搜尋、篩選、排序、清單／圖卡、分批顯示 */
-const fs = { query: '', brand: '', owner: '', location: '', status: 'active', sort: 'updated', pmin: '', pmax: '', period: '', limit: 20, more: false };
+const fs = { query: '', brand: '', owner: '', location: '', status: 'active', sort: 'ageNew', pmin: '', pmax: '', period: '', limit: 20, more: false };
 S.layout = ls.get('layout') || 'list';
 S.scrollY = 0;
 let moreObs = null;
 const PERIODS = { monthSold: '本月銷售', monthBought: '本月買入', yearSold: '今年銷售' };
-const SORTS = [['updated', '最新更新'], ['purchase', '最新購入'], ['priceUp', '價格 低→高'], ['priceDown', '價格 高→低'], ['ageOld', '在庫最久'], ['ageNew', '在庫最短']];
+const SORTS = [['ageNew', '在庫天數 短→長'], ['ageOld', '在庫天數 長→短'], ['updated', '最新更新'], ['purchase', '最新購入'], ['priceUp', '價格 低→高'], ['priceDown', '價格 高→低']];
 
 function counters() {
   const ym = todayStr().slice(0, 7), y = todayStr().slice(0, 4), own = S.all.filter(v => v.company === S.ws);
@@ -92,7 +92,7 @@ ${hasPartners ? `<select id="ownerFilter">${opts([...new Map(S.all.map(v => [v.c
   });
   if ($('clearPeriod')) $('clearPeriod').onclick = () => { fs.period = ''; renderInventory(); };
   $('filterBtn').onclick = () => { fs.more = !fs.more; $('moreFilters').hidden = !fs.more; $('filterBtn').classList.toggle('on', fs.more); };
-  $('resetF').onclick = () => { Object.assign(fs, { query: '', brand: '', owner: '', location: '', status: 'active', sort: 'updated', pmin: '', pmax: '', period: '', limit: 20 }); renderInventory(); };
+  $('resetF').onclick = () => { Object.assign(fs, { query: '', brand: '', owner: '', location: '', status: 'active', sort: 'ageNew', pmin: '', pmax: '', period: '', limit: 20 }); renderInventory(); };
   $('toggle').onclick = () => { S.layout = S.layout === 'list' ? 'grid' : 'list'; ls.set('layout', S.layout); $('toggle').innerHTML = S.layout === 'list' ? ICON.grid : ICON.rows; drawList(); };
   $('more').onclick = () => { fs.limit += 20; drawList(); };
   moreObs?.disconnect(); moreObs = new IntersectionObserver(es => { const m = $('more'); if (!m) return moreObs.disconnect(); if (es[0].isIntersecting && !m.hidden) { fs.limit += 20; drawList(); } }, { rootMargin: '600px' }); moreObs.observe($('sentinel'));
@@ -103,7 +103,7 @@ ${hasPartners ? `<select id="ownerFilter">${opts([...new Map(S.all.map(v => [v.c
 function cardHtml(v, i) {
   const stText = v.status, d = daysIn(v);
   return `<article class="car" data-i="${i}" tabindex="0"><div class="pic-wrap"><img class="pic ${v.cf ? '' : 'ready empty'}" data-i="${i}" alt="" ${v.cf ? '' : 'src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="'}>${v.pc > 1 ? `<span class="pcnt">${v.pc} 張</span>` : ''}</div>
-<div class="info"><div class="line1"><span class="status ${esc(stText)}">${esc(stText)}</span>${v.company !== S.ws ? '<span class="tag">合作</span>' : ''}${d !== '' && v.status !== '已售出' ? `<span class="sub right">在庫 ${d} 天</span>` : ''}</div>
+<div class="info"><div class="line1"><span class="status ${esc(stText)}">${esc(stText)}</span>${v.company !== S.ws ? '<span class="tag">合作</span>' : ''}${d !== '' && v.status !== '已售出' ? `<span class="right">${ageHtml(d)}</span>` : ''}</div>
 <div class="title">${esc(vehicleName(v))}</div><div class="sub">${miles(v.mileage)} · ${has(v.cc) ? esc(v.cc) + ' cc' : '—'} · ${txt(v.color)}</div>
 <div class="sub">${esc(v.companyName)}${v.location ? ' · ' + esc(v.location) : ''}</div>${priceHtml(v)}</div></article>`;
 }

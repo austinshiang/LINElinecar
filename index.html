@@ -8,23 +8,30 @@
 <title>車源助手</title>
 <link rel="preconnect" href="https://script.google.com" crossorigin>
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
+<link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
 <link rel="preconnect" href="https://static.line-scdn.net" crossorigin>
-<link rel="stylesheet" href="style.css?v=1.2.2">
+<link rel="stylesheet" href="style.css?v=2.0.0">
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
-<script src="config.js" defer></script>
-<script src="app.js?v=1.2.2" defer></script>
+<script src="config.js?v=2.0.0" defer></script>
+<script src="core.js?v=2.0.0" defer></script>
+<script src="inventory.js?v=2.0.0" defer></script>
+<script src="detail.js?v=2.0.0" defer></script>
+<script src="form.js?v=2.0.0" defer></script>
+<script src="admin.js?v=2.0.0" defer></script>
+<script src="card.js?v=2.0.0" defer></script>
+<script src="main.js?v=2.0.0" defer></script>
 </head>
 <body>
 <header class="top">
   <div class="brand"><span class="mark" aria-hidden="true"></span><strong>車源助手</strong></div>
-  <select id="workspace" aria-label="工作空間"></select>
+  <select id="workspace" aria-label="切換車行" hidden></select>
 </header>
 <main id="app"><div class="boot"><div class="spinner"></div><p>正在連線 LINE…</p></div></main>
 <div id="actbar" class="actbar" hidden></div>
 <nav id="nav" hidden></nav>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="dl" class="dl" hidden></div>
 <div id="viewer" class="viewer" hidden></div>
 <div id="sheet" class="sheet" hidden></div>
-<footer>車源助手 · 1.2.2</footer>
 </body>
 </html>

@@ -8,7 +8,7 @@ const PERIODS = { monthSold: '本月銷售', monthBought: '本月買入', yearSo
 const SORTS = [['updated', '最新更新'], ['purchase', '最新購入'], ['priceUp', '價格 低→高'], ['priceDown', '價格 高→低'], ['ageOld', '在庫最久'], ['ageNew', '在庫最短']];
 
 function counters() {
-  const ym = todayStr().slice(0, 7), y = todayStr().slice(0, 4), own = S.all.filter(v => v.company === S.ws && yes(v.published));
+  const ym = todayStr().slice(0, 7), y = todayStr().slice(0, 4), own = S.all.filter(v => v.company === S.ws);
   return {
     stock: own.filter(v => v.status === '在庫' || v.status === '已收訂').length,
     monthSold: own.filter(v => v.status === '已售出' && String(v.sold).startsWith(ym)).length,
@@ -28,13 +28,12 @@ function filtered() {
     if (pmin != null && !(p(v) >= pmin)) return false;
     if (pmax != null && !(p(v) <= pmax)) return false;
     if (fs.period) {
-      if (v.company !== S.ws || !yes(v.published)) return false;
+      if (v.company !== S.ws) return false;
       if (fs.period === 'monthSold') return v.status === '已售出' && String(v.sold).startsWith(ym);
       if (fs.period === 'yearSold') return v.status === '已售出' && String(v.sold).startsWith(y);
       return String(v.purchase).startsWith(ym);
     }
-    if (fs.status === 'draft') return !yes(v.published);
-    return yes(v.published) && (fs.status === 'active' ? v.status !== '已售出' : v.status === fs.status);
+    return (fs.status === 'active' ? v.status !== '已售出' : v.status === fs.status);
   });
   const age = v => v.purchase ? daysIn(v) : -1;
   list.sort((a, b) => {
@@ -66,7 +65,7 @@ async function viewInventory(opt = {}) {
 function renderInventory(opt = {}) {
   const uniq = f => [...new Set(S.all.map(f).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'zh-TW'));
   const opts = (pairs, cur, label) => `<option value="">${label}</option>` + pairs.map(([v, t]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(t)}</option>`).join('');
-  const st = [['active', '未售出'], ['在庫', '在庫'], ['已收訂', '已收訂'], ['即將到港', '即將到港'], ['已售出', '已售出'], ...(canEdit() ? [['draft', '草稿']] : [])];
+  const st = [['active', '未售出'], ['在庫', '在庫'], ['已收訂', '已收訂'], ['即將到港', '即將到港'], ['已售出', '已售出']];
   const c = counters(), cn = S.me.memberships.find(x => x.id === S.ws)?.name || '';
   const hasPartners = new Set(S.all.map(v => v.company)).size > 1;
   fs.more = fs.more || !!(fs.brand || fs.owner || fs.location || fs.pmin || fs.pmax) || !!opt.focus;
@@ -102,7 +101,7 @@ ${hasPartners ? `<select id="ownerFilter">${opts([...new Map(S.all.map(v => [v.c
 }
 
 function cardHtml(v, i) {
-  const stText = yes(v.published) ? v.status : '草稿', d = daysIn(v);
+  const stText = v.status, d = daysIn(v);
   return `<article class="car" data-i="${i}" tabindex="0"><div class="pic-wrap"><img class="pic ${v.cf ? '' : 'ready empty'}" data-i="${i}" alt="" ${v.cf ? '' : 'src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="'}>${v.pc > 1 ? `<span class="pcnt">${v.pc} 張</span>` : ''}</div>
 <div class="info"><div class="line1"><span class="status ${esc(stText)}">${esc(stText)}</span>${v.company !== S.ws ? '<span class="tag">合作</span>' : ''}${d !== '' && v.status !== '已售出' ? `<span class="sub right">在庫 ${d} 天</span>` : ''}</div>
 <div class="title">${esc(vehicleName(v))}</div><div class="sub">${miles(v.mileage)} · ${has(v.cc) ? esc(v.cc) + ' cc' : '—'} · ${txt(v.color)}</div>

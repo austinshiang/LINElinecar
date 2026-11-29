@@ -42,12 +42,12 @@ async function viewManage() {
   let ms = ms0, inv = inv0;
   const co = S.me.memberships.find(x => x.id === S.ws)?.name || '';
   app.innerHTML = `<h1>車行管理</h1><div class="sub" style="margin:-6px 0 10px">${esc(co)}</div>
-<div class="seg three" id="tabs">${[['staff', '員工'], ['partner', '合作車行'], ['data', '資料']].map(([k, t]) => `<button data-tab="${k}" class="${mf.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div><div id="tabBody"></div>`;
+<div class="seg" id="tabs">${[['staff', '員工'], ['partner', '合作車行']].map(([k, t]) => `<button data-tab="${k}" class="${mf.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div><div id="tabBody"></div>`;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { mf.tab = b.dataset.tab; app.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === b)); draw(); });
   const reload = async () => { [ms, inv] = await Promise.all([api('members'), api('inviteList')]); if (mf.tab === 'staff') drawStaffLists(); };
   const act = (fn, ok) => run(guard(async () => { await fn(); await reload(); if (ok) msg(ok, 'ok'); }));
 
-  function draw() { if (mf.tab === 'staff') drawStaff(); else if (mf.tab === 'partner') drawPartner(); else drawData(); }
+  function draw() { if (mf.tab === 'staff') drawStaff(); else drawPartner(); }
 
   function drawStaff() {
     $('tabBody').innerHTML = `<div class="panel"><h2>邀請同事加入</h2><div class="small">選擇身分，產生連結傳給對方。對方用 LINE 點開就自動加入。</div>
@@ -111,11 +111,6 @@ ${open ? `<div class="medit"><label>別名<span class="row" style="flex-wrap:now
       await api('partner', { data: { other: c.id, op: e.dataset.op } }); await viewManage(); msg('已更新合作關係', 'ok');
     })));
   }
-  function drawData() {
-    $('tabBody').innerHTML = `<div class="panel"><h2>Google 試算表</h2><p class="small">車輛資料存在這家車行專屬的試算表，可以直接用 Excel 的方式修改既有車輛的文字、數字與狀態。</p><button id="openSheet" class="full">開啟車行試算表</button><button id="openDrive" class="full">開啟雲端硬碟資料夾</button></div><div class="panel"><h2>批次匯入</h2><p class="small">在試算表輸入文字、貼上雲端硬碟照片連結，一次建立多台車。</p><button id="imp" class="primary full">從試算表批次匯入</button></div>`;
-    const open = u => { try { liff.openWindow({ url: u, external: true }); } catch (e) { window.open(u, '_blank'); } };
-    bind('openSheet', async () => open((await api('importInfo')).sheetUrl)); bind('openDrive', async () => open((await api('importInfo')).folderUrl)); bind('imp', () => openImport());
-  }
   draw();
 }
 
@@ -143,7 +138,10 @@ async function viewPlatform() {
   const n = begin(loadingHtml('平台管理')); const cs = await api('platformList'); if (stale(n)) return;
   app.innerHTML = `<h1>平台管理</h1><p class="small">平台管理員只能建立與停用車行，不會因此看到任何車行的車源。</p>
 <div class="panel"><h2>建立車行</h2><label>車行名稱<input id="companyName" maxlength="60" placeholder="例：宏達車行"></label><button id="create" class="primary full">建立車行並產生負責人邀請連結</button><p class="small">系統會自動建立該車行專屬的試算表與雲端資料夾。負責人用 LINE 點開連結就會成為負責人。</p></div>
-${cs.map((c, i) => `<div class="panel"><div class="row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">${c.enabled ? '啟用中' : '已停用'}・${c.members} 位成員${c.owners ? '' : '・尚無負責人'}</div></div><button data-toggle="${i}" class="${c.enabled ? 'danger' : 'primary'}">${c.enabled ? '停用' : '啟用'}</button></div>${c.owners ? '' : `<button data-inv="${i}" class="full">產生負責人邀請連結</button>`}</div>`).join('')}`;
+${cs.map((c, i) => `<div class="panel"><div class="row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">${c.enabled ? '啟用中' : '已停用'}・${c.members} 位成員${c.owners ? '' : '・尚無負責人'}</div></div><button data-toggle="${i}" class="${c.enabled ? 'danger' : 'primary'}">${c.enabled ? '停用' : '啟用'}</button></div>${c.owners ? '' : `<button data-inv="${i}" class="full">產生負責人邀請連結</button>`}<button data-sheet="${i}" class="full">開啟車行試算表（批次匯入）</button></div>`).join('')}
+<div class="panel"><h2>批次匯入</h2><p class="small">在各車行試算表的「批次匯入」工作表貼資料後，系統每 5 分鐘自動匯入；也可以現在立刻執行。照片直接使用試算表上的連結，不會複製。</p><button id="impNow" class="primary full">立即匯入</button></div>`;
+  bind('impNow', guard(async () => { msg('匯入中…', 'sticky'); const r = await api('platformImport'); msg(); S.allAt = 0; detailCache.clear(); msg(r.busy ? '已有匯入正在執行，請稍候再試' : `已處理 ${r.done} 列，失敗 ${r.failed} 列${r.remaining > 0 ? '，還有 ' + r.remaining + ' 列稍後自動接續' : ''}（結果請看試算表「匯入結果」欄）`, r.failed ? 'err' : 'ok'); }));
+  app.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => { const u = cs[+b.dataset.sheet].sheet; try { liff.openWindow({ url: u, external: true }); } catch (e) { window.open(u, '_blank'); } });
   bind('create', guard(async () => {
     const name = $('companyName').value.trim(); if (!name) throw Error('請輸入車行名稱');
     msg('建立中（約 10 秒）…', 'sticky'); const r = await api('createCompany', { data: { name } }); msg();

@@ -3,7 +3,6 @@
 const C = window.APP_CONFIG || {};
 const $ = id => document.getElementById(id);
 const SLOTS = C.SLOTS || ['封面', '車頭', '車尾', '儀表板', '內裝', '左側', '右側', '引擎室', '其他'];
-const REQUIRED_SLOTS = C.REQUIRED_SLOTS || ['封面', '車頭', '車尾', '儀表板'];
 const STATUSES = ['在庫', '已收訂', '即將到港', '已售出'];
 const ROLE_NAME = { owner: '負責人', admin: '管理員', viewer: '一般業務' };
 const FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif';
@@ -20,7 +19,7 @@ const txt = (v, f = '—') => has(v) ? esc(v) : f;
 const fmt = n => Number(n).toLocaleString('zh-TW', { maximumFractionDigits: 2 });
 const money = n => has(n) ? fmt(n) + ' 萬' : '未定價';
 const miles = n => has(n) ? fmt(n) + ' 萬 km' : '未填';
-const vehicleName = v => [v.year, v.brand, v.model].filter(Boolean).join(' ') || '未命名草稿';
+const vehicleName = v => [v.year, v.brand, v.model].filter(Boolean).join(' ') || '未命名車輛';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const todayStr = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
 const daysIn = v => v.purchase ? Math.max(0, Math.floor((new Date((v.status === '已售出' && v.sold) ? v.sold : todayStr()) - new Date(v.purchase)) / 864e5)) : '';
@@ -86,7 +85,7 @@ function openPanel(html) {
 
 /* ───────── 呼叫後端 ───────── */
 let liffReadyResolve; const liffReady = new Promise(r => liffReadyResolve = r);
-const READ = new Set(['init', 'whoami', 'list', 'detail', 'file', 'members', 'inviteList', 'inviteInfo', 'partnerList', 'platformList', 'importInfo']);
+const READ = new Set(['init', 'whoami', 'list', 'detail', 'file', 'members', 'inviteList', 'inviteInfo', 'partnerList', 'platformList']);
 async function fetchPost(body) {
   const r = await fetch(C.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body, redirect: 'follow', credentials: 'omit' });
   if (!r.ok) throw Error('API HTTP ' + r.status);

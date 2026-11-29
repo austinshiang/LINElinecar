@@ -1,7 +1,7 @@
 /* 車源助手 2.0 設定 — 部署後只需要改這個檔案 */
 window.APP_CONFIG = {
   // LINE Developers → LIFF 的 LIFF ID
-  LIFF_ID: "2012846059-pznjyPpd",
+  LIFF_ID: "2012846059-9tBiOxLW",
   // Apps Script「部署為網頁應用程式」後取得的 /exec 網址（2.0 要建立新的部署，請換成新網址）
   API_URL: "https://script.google.com/macros/s/AKfycby77w_1NWV-oraO2wGTDy09bJ5ttse4tVlmaktPqbMFmsGN_gAFopm6TGB_10FRTYh3/exec",
   APP_NAME: "車源助手",

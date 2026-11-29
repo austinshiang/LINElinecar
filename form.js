@@ -3,7 +3,7 @@
 const FIELD_DEFS = [
   ['brand', '廠牌', 'text'], ['model', '型號', 'text'], ['year', '年份', 'number'], ['cc', '排氣量（cc）', 'number'],
   ['color', '顏色', 'text'], ['mileage', '里程（萬 km）', 'number'], ['price', '開價（萬元）', 'number'], ['special', '特惠價（萬元）', 'number'],
-  ['location', '在庫位子', 'text'], ['purchase', '購入日期', 'date'], ['sold', '成交日期', 'date'], ['panorama', '360 全景網址', 'url']
+  ['location', '在庫位子', 'text'], ['purchase', '購入日期', 'date'], ['panorama', '360 全景網址', 'url']
 ];
 const MAX_BYTES = 12 * 1024 * 1024;
 
@@ -59,7 +59,7 @@ function renderForm(v, existing) {
   app.innerHTML = `<h1>${v.id ? '編輯車源' : '新增車源'}</h1>
 <div class="panel two">${v.id ? `<div class="span2 small">車輛編碼：<b>${esc(v.id)}</b></div>` : '<label class="span2">車輛編碼（留白自動產生）<input id="f_id" maxlength="40" placeholder="例：V2611-001"></label>'}
 ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' : ''}">${t}<input id="f_${k}" type="${type}" ${type === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} value="${esc(v[k] ?? '')}"></label>`).join('')}
-<label class="span2">販售狀態<select id="f_status">${STATUSES.map(s => `<option ${s === (v.status || '在庫') ? 'selected' : ''}>${s}</option>`).join('')}</select></label></div>
+<label class="span2">販售狀態<select id="f_status">${STATUSES.map(s => `<option ${s === (v.status || '在庫') ? 'selected' : ''}>${s}</option>`).join('')}</select></label><div class="span2 small" id="soldInfo"></div></div>
 <div class="panel"><label>重點配備<textarea id="f_equipment" rows="3">${esc(v.equipment || '')}</textarea></label><label style="margin-top:10px">備註<textarea id="f_notes" rows="3">${esc(v.notes || '')}</textarea></label>
 <label class="check"><input type="checkbox" id="f_shared" ${!v.id || yes(v.shared) ? 'checked' : ''}>共享給合作車行</label><label class="check"><input type="checkbox" id="f_certShared" ${yes(v.certShared) ? 'checked' : ''}>合作車行可查看認證書</label></div>
 <div class="panel"><h2>照片</h2>
@@ -72,6 +72,27 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
 <div class="bar" id="upBar" hidden><i></i></div>
 <button id="go" class="primary full">${v.id ? '儲存並更新' : '上傳並發布'}</button><button id="cancel" class="full">返回</button>${v.id ? '<button id="del" class="danger full" style="margin-top:18px">刪除這台車</button>' : ''}`;
 
+  /* 狀態變更一律彈出提示；改成「已售出」才問成交日期（退車時可改回其他狀態，成交日期會清除） */
+  let status0 = v.status || '在庫', soldDate = v.sold || '';
+  const drawSold = () => { $('soldInfo').innerHTML = status0 === '已售出' ? `成交日期：<b>${esc(soldDate || '—')}</b> <button id="soldEdit" style="min-height:30px;padding:2px 10px;font-size:13px">修改</button>` : ''; if ($('soldEdit')) $('soldEdit').onclick = () => askSold(false); };
+  function askSold(revertOnCancel) {
+    const close = openPanel(`<h2>成交日期</h2><p class="small">請選擇這台車的成交日期。</p><input type="date" id="soldIn" value="${esc(soldDate || todayStr())}"><div class="row" style="margin-top:12px"><button id="soldOk" class="primary spacer">確認</button><button id="soldNo" class="spacer">取消</button></div>`);
+    const cancel = () => { close(); if (revertOnCancel) { $('f_status').value = status0; drawSold(); } };
+    $('sheet').onclick = e => { if (e.target === $('sheet')) cancel(); };
+    $('soldNo').onclick = cancel;
+    $('soldOk').onclick = () => { const d = $('soldIn').value; if (!d) { msg('請選擇成交日期', 'err'); return; } soldDate = d; status0 = '已售出'; $('f_status').value = status0; close(); drawSold(); };
+  }
+  $('f_status').onchange = e => {
+    const to = e.target.value, from = status0;
+    if (to === from) return;
+    if (to === '已售出') { askSold(true); return; }
+    if (cur.id || from === '已售出') {
+      const msgText = from === '已售出' ? `確定把「已售出」改回「${to}」嗎？（例如退車）\n成交日期會被清除。` : `確定把狀態從「${from}」改為「${to}」嗎？`;
+      if (!confirm(msgText)) { e.target.value = from; return; }
+    }
+    status0 = to; if (from === '已售出') soldDate = ''; drawSold();
+  };
+  drawSold();
   const photoItems = () => [...ex.filter(x => !x.remove), ...queue.filter(q => q.kind === 'photo')];
   const setCover = item => photoItems().forEach(o => { o.slot = o === item ? '封面' : (o.slot === '封面' ? '其他' : o.slot); });
   const ensureCover = () => { const all = photoItems(); if (all.length && !all.some(p => p.slot === '封面')) all[0].slot = '封面'; };
@@ -118,6 +139,7 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
   function readFields() {
     const x = {}; FIELD_DEFS.forEach(([k]) => x[k] = $('f_' + k).value);
     ['status', 'equipment', 'notes'].forEach(k => x[k] = $('f_' + k).value);
+    x.sold = x.status === '已售出' ? soldDate : '';
     ['shared', 'certShared'].forEach(k => x[k] = $('f_' + k).checked);
     if ($('f_id')) x.id = $('f_id').value.trim();
     return x;

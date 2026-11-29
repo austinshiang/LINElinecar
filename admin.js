@@ -7,13 +7,14 @@ const canShareLine = () => { try { return liff.isApiAvailable('shareTargetPicker
 
 function openInvitePanel({ code, alias, role, company }) {
   const link = inviteLink(code);
-  const text = `${alias ? alias + '，' : ''}邀請你加入「${company}」車源助手${role === 'owner' ? '（負責人）' : '（' + ROLE_NAME[role] + '）'}。\n點開連結、用 LINE 登入就會自動加入：\n${link}`;
+  const text = `${alias ? alias + '，' : ''}邀請你加入「${company}」車源助手${role === 'owner' ? '（負責人）' : '（' + ROLE_NAME[role] + '）'}。\n${OA_URL ? `\n① 先加入官方帳號好友（之後從聊天室下方選單就能開啟系統）：\n${OA_URL}\n\n② 再點這個連結、用 LINE 登入就會自動加入：\n` : '\n點開連結、用 LINE 登入就會自動加入：\n'}${link}`;
   const close = openPanel(`<h2>邀請連結已建立</h2><div class="tip">${alias ? `給：<b>${esc(alias)}</b>，` : ''}身分：${ROLE_NAME[role]}。對方用 LINE 點開連結即可自動加入，並可自己設定別名。7 天內有效，只能一個人使用。</div><textarea id="invText" rows="5" readonly style="margin:12px 0">${esc(text)}</textarea><div class="row"><button id="iCopy" class="primary spacer">複製邀請訊息</button>${canShareLine() ? '<button id="iLine" class="spacer">傳給 LINE 好友</button>' : ''}</div><button id="iClose" class="full">關閉</button>`);
   $('iCopy').onclick = () => copyText(text, $('invText'));
   if ($('iLine')) $('iLine').onclick = () => liff.shareTargetPicker([{ type: 'text', text }]).catch(e => msg(e.message, 'err'));
   $('iClose').onclick = close;
 }
 
+const openOa = () => { try { liff.openWindow({ url: OA_URL, external: false }); } catch (e) { location.href = OA_URL; } };
 /* ───────── 點邀請連結加入 ───────── */
 async function viewJoin(code) {
   const n = begin(loadingHtml('加入車行'));
@@ -24,6 +25,7 @@ async function viewJoin(code) {
   if (stale(n)) return;
   if (info.already) return done(`<h1>你已經是成員</h1><div class="panel"><p>你已經加入「${esc(info.company)}」，不需要再使用這個連結。</p></div><button id="home" class="primary full">回到車源總表</button>`);
   app.innerHTML = `<h1>加入車行</h1><div class="panel join"><div class="small">你被邀請加入</div><div class="jname">${esc(info.company)}</div><span class="badge r-${info.role}">${ROLE_NAME[info.role]}</span><label style="margin-top:16px">你的別名（同事看到的名字）<input id="alias" maxlength="20" value="${esc(info.suggest)}" placeholder="例：小王"></label><p class="small">用 LINE 登入的身分會自動綁定，之後可以隨時在「我的」修改別名。</p></div><button id="accept" class="primary full">加入車行</button>`;
+  if (OA_URL) { const box = document.createElement('div'); box.className = 'panel'; box.innerHTML = '<b>第一步：加入官方帳號好友</b><p class="small">加入後，之後直接從聊天室下方選單就能開啟車源助手。</p><button id="addOa" class="full">加入官方帳號好友</button>'; $('accept').before(box); $('addOa').onclick = () => openOa(); }
   bind('accept', guard(async () => {
     const alias = $('alias').value.trim(); if (!alias) throw Error('請輸入別名');
     const r = await api('acceptInvite', { data: { code, alias } });
@@ -121,9 +123,11 @@ function viewMe() {
 ${m ? `<label style="margin-top:14px">我的別名（同事看到的名字）<span class="row" style="flex-wrap:nowrap"><input id="myAlias" maxlength="20" value="${esc(m.alias)}"><button id="saveAlias" class="primary">儲存</button></span></label>` : '<p class="muted">尚未加入任何車行。請向負責人索取邀請連結，用 LINE 點開即可加入。</p>'}</div>
 ${S.me.memberships.length > 1 ? `<div class="panel"><h2>我的車行</h2>${S.me.memberships.map(x => `<div class="row pend"><div class="spacer"><b>${esc(x.name)}</b><div class="small">${ROLE_NAME[x.role]}・${esc(x.alias)}</div></div>${x.id === S.ws ? '<span class="badge r-admin">目前</span>' : `<button data-ws="${esc(x.id)}">切換</button>`}</div>`).join('')}</div>` : ''}
 ${S.me.platform ? '<button id="toPlatform" class="full">平台管理</button>' : ''}
+${OA_URL ? '<div class="panel"><h2>官方帳號</h2><p class="small" id="oaState">加入官方帳號好友後，聊天室下方選單就是系統入口。</p><button id="addOa" class="full">加入／開啟官方帳號</button></div>' : ''}
 <div class="panel"><h2>系統識別碼</h2><p class="small">LINE User ID 只用於系統識別，不會顯示給其他同事。</p><input id="myId" readonly value="${esc(S.me.uid)}"><button id="copyId" class="full">複製 ID</button></div>
 <div class="panel"><label class="check"><input type="checkbox" id="strict" ${S.strict ? 'checked' : ''}>原圖下載一律走原始檔案（較慢，保留完整原檔資訊）</label></div>
-<button id="refresh" class="full">重新載入資料</button><button id="logout" class="full">登出</button><p class="small" style="text-align:center;margin-top:16px">車源助手 2.0</p>`;
+<button id="refresh" class="full">重新載入資料</button><button id="logout" class="full">登出</button><p class="small" style="text-align:center;margin-top:16px">車源助手 ${APP_VERSION}</p>`;
+  if ($('addOa')) { $('addOa').onclick = () => openOa(); try { liff.getFriendship().then(r => { if ($('oaState')) $('oaState').textContent = r.friendFlag ? '✓ 已加入官方帳號好友' : '尚未加入好友，加入後聊天室下方選單就是系統入口。'; }).catch(() => { }); } catch (e) { } }
   bind('saveAlias', guard(async () => { const a = $('myAlias').value.trim(); if (!a) throw Error('別名不可空白'); await api('setMyAlias', { data: { alias: a } }); m.alias = a; ls.set('me', S.me); applyIdentity(S.ws); msg('別名已更新', 'ok'); viewMe(); }));
   app.querySelectorAll('[data-ws]').forEach(b => b.onclick = () => { S.ws = b.dataset.ws; ls.set('ws', S.ws); S.all = []; S.allAt = 0; applyIdentity(S.ws); go('list'); });
   bind('toPlatform', () => go('platform')); bind('copyId', () => copyText(S.me.uid, $('myId')));

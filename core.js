@@ -22,6 +22,8 @@ const miles = n => has(n) ? fmt(n) + ' 萬 km' : '未填';
 const vehicleName = v => [v.year, v.brand, v.model].filter(Boolean).join(' ') || '未命名車輛';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const todayStr = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
+const APP_VERSION = '2.3.0';
+const OA_URL = /^@[\w.-]{3,}$/.test(C.OA_ID || '') ? 'https://line.me/R/ti/p/%40' + C.OA_ID.slice(1) : '';
 /* 在庫天數提醒：2 個月內正常、4 個月起注意、6 個月起警示 */
 const ageLevel = d => d === '' ? '' : d >= 180 ? 'red' : d >= 120 ? 'amber' : d <= 60 ? 'ok' : 'mid';
 const ageLabel = d => ({ red: '警示', amber: '注意', ok: '', mid: '' }[ageLevel(d)] || '');

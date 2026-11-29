@@ -112,7 +112,8 @@ async function api(action, params = {}, opt = {}) {
   const body = JSON.stringify({ action, company: S.ws, ...params, token });
   for (let attempt = 0; ; attempt++) {
     try {
-      const j = opt.progress ? await xhrPost(body, opt.progress) : await fetchPost(body);
+      if (opt.progress) opt.progress(.1);
+      const j = await fetchPost(body); // 不用 XHR 上傳進度：掛上 upload 監聽會觸發 CORS 預檢，Apps Script 不支援預檢，會變成「網路中斷」
       if (!j.ok) { const e = Error(j.error || '操作失敗'); e.final = true; e.code = j.code; throw e; }
       return j.data;
     } catch (e) {

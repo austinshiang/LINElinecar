@@ -123,7 +123,7 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
         if (!mime) throw Object.assign(Error('無法辨識檔案格式'), { final: true });
         const b64 = await data64(blob); setState(q, '上傳中…');
         await api('upload', { id: cur.id, data: { photoId: q.id, kind: q.kind, slot: q.kind === 'photo' ? q.slot : '', name: q.file.name || 'photo.jpg', mime, b64 } },
-          { progress: f => { q.pct = f * .98; overall(); } });
+          { progress: f => { q.pct = f; overall(); } });
         q.pct = 1; q.done = true; setState(q, '✓'); overall(); return;
       } catch (e) { lastErr = e; if (e.final || e.code === 'AUTH') break; await sleep(800 * attempt); }
     }

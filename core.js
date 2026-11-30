@@ -4,7 +4,7 @@ const C = window.APP_CONFIG || {};
 const $ = id => document.getElementById(id);
 const SLOTS = C.SLOTS || ['封面', '車頭', '車尾', '儀表板', '內裝', '左側', '右側', '引擎室', '其他'];
 const STATUSES = ['在庫', '已收訂', '即將到港', '已售出'];
-const ROLE_NAME = { owner: '負責人', admin: '管理員', viewer: '一般業務' };
+const ROLE_NAME = { owner: '負責人', admin: '負責人', viewer: '一般業務' }; // 「管理員」只指平台管理員（後台），車行內一律稱負責人
 const FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif';
 const app = $('app'), nav = $('nav');
 
@@ -22,7 +22,7 @@ const miles = n => has(n) ? fmt(n) + ' 萬 km' : '未填';
 const vehicleName = v => [v.year, v.brand, v.model].filter(Boolean).join(' ') || '未命名車輛';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const todayStr = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 const OA_URL = /^@[\w.-]{3,}$/.test(C.OA_ID || '') ? 'https://line.me/R/ti/p/%40' + C.OA_ID.slice(1) : '';
 /* 在庫天數提醒：2 個月內正常、4 個月起注意、6 個月起警示 */
 const ageLevel = d => d === '' ? '' : d >= 180 ? 'red' : d >= 120 ? 'amber' : d <= 60 ? 'ok' : 'mid';
@@ -73,7 +73,16 @@ function begin(html = '') {
 const stale = n => n !== S.screen;
 const loadingHtml = t => `<h1>${t}</h1><div class="boot"><div class="spinner"></div></div>`;
 const skeleton = (title, n = 4) => `${title ? `<h1>${title}</h1>` : ''}<div class="list">${Array.from({ length: n }, () => '<div class="car"><div class="pic"></div><div class="info"><div class="sub">載入中…</div></div></div>').join('')}</div>`;
-function run(fn) { return Promise.resolve().then(fn).catch(e => { if (e && e.name === 'AbortError') return; msg(e.message || String(e), 'err'); }); }
+/* 頂端進度條：任何按鍵動作或後端請求進行中都會顯示，最短顯示 0.5 秒避免一閃而過 */
+const Top = (() => {
+  let n = 0, since = 0, timer = 0, el = null;
+  const node = () => el || (el = Object.assign(document.createElement('div'), { id: 'topbar', innerHTML: '<i></i>' }), document.body.appendChild(el), el);
+  return {
+    on() { if (n++ === 0) { clearTimeout(timer); since = Date.now(); node().classList.add('on'); } },
+    off() { if (--n > 0) return; n = 0; const wait = Math.max(0, 500 - (Date.now() - since)); timer = setTimeout(() => node().classList.remove('on'), wait); }
+  };
+})();
+function run(fn) { Top.on(); return Promise.resolve().then(fn).catch(e => { if (e && e.name === 'AbortError') return; msg(e.message || String(e), 'err'); }).finally(() => Top.off()); }
 function guard(fn) { return async () => { if (S.busy) return; S.busy = true; try { await fn(); } finally { S.busy = false; } }; }
 function bind(id, fn) { const e = $(id); if (e) e.onclick = () => run(fn); }
 function closeOverlays() {
@@ -113,6 +122,9 @@ function relogin() {
   liff.login({ redirectUri: location.href });
 }
 async function api(action, params = {}, opt = {}) {
+  Top.on(); try { return await apiInner(action, params, opt); } finally { Top.off(); }
+}
+async function apiInner(action, params, opt) {
   await liffReady;
   const token = liff.getIDToken(); if (!token) { relogin(); throw Error('LINE 登入已過期，正在重新登入…'); }
   const body = JSON.stringify({ action, company: S.ws, ...params, token });

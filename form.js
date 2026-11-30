@@ -1,17 +1,25 @@
 'use strict';
 /* 新增／編輯車輛：選照片 → 按一次「上傳並發布」→ 完成提示。沒有草稿、沒有逐張指定位置。 */
 const FIELD_DEFS = [
-  ['brand', '廠牌', 'text'], ['model', '型號', 'text'], ['year', '年份', 'number'], ['cc', '排氣量（cc）', 'number'],
+  ['brand', '廠牌', 'select'], ['model', '型號', 'text'], ['year', '年份', 'number'], ['cc', '排氣量（cc）', 'number'],
   ['color', '顏色', 'text'], ['mileage', '里程（萬 km）', 'number'], ['price', '開價（萬元）', 'number'], ['special', '特惠價（萬元）', 'number'],
-  ['location', '在庫位子', 'text'], ['purchase', '購入日期', 'date'], ['panorama', '360 全景網址', 'url']
+  ['location', '在庫位子', 'select'], ['purchase', '購入日期', 'date'], ['panorama', '360 全景網址', 'url']
 ];
 const MAX_BYTES = 12 * 1024 * 1024;
 
-async function viewNew() { if (!canEdit()) throw Error('你沒有建檔權限'); begin(); renderForm({}, []); }
+const BRAND_PRESET = ['Toyota', 'Lexus', 'Honda', 'Nissan', 'Mazda', 'Mitsubishi', 'Subaru', 'Suzuki', 'Ford', 'Hyundai', 'Kia', 'Volkswagen', 'Audi', 'BMW', 'Mercedes-Benz', 'Volvo', 'Porsche', 'MINI', 'Tesla', 'Luxgen', 'Skoda', 'Peugeot', 'Land Rover', 'Jaguar', 'Jeep'];
+const normKey = t => String(t || '').toLowerCase().replace(/[\s\-_.]/g, '');
+async function ensureAll() { if (!S.all.length) { try { S.all = await api('list'); S.allAt = Date.now(); } catch (e) { } } }
+/* 下拉選項：既有資料＋預設清單，同樣的東西只會有一種寫法 */
+function optionLists() {
+  const own = S.all.filter(v => v.company === S.ws), uniqBy = arr => { const m = new Map(); arr.filter(Boolean).forEach(t => { const k = normKey(t); if (!m.has(k)) m.set(k, String(t).trim()); }); return [...m.values()].sort((a, b) => a.localeCompare(b, 'zh-TW')); };
+  return { brand: uniqBy([...own.map(v => v.brand), ...BRAND_PRESET]), location: uniqBy(own.map(v => v.location)) };
+}
+async function viewNew() { if (!canEdit()) throw Error('你沒有建檔權限'); const n = begin(loadingHtml('新增車源')); await ensureAll(); if (stale(n)) return; renderForm({}, []); }
 async function viewEdit(id) {
   if (!canEdit()) throw Error('你沒有編輯權限');
   const n = begin(loadingHtml('編輯車源'));
-  const d = await api('detail', { owner: S.ws, id }); if (stale(n)) return;
+  const d = await api('detail', { owner: S.ws, id }); await ensureAll(); if (stale(n)) return;
   if (!d.canEdit) throw Error('你沒有編輯這台車的權限');
   renderForm(d.vehicle, d.photos);
 }
@@ -50,6 +58,16 @@ async function prepareBlob(file) {
 let thumbChain = Promise.resolve();
 const thumbOf = file => (thumbChain = thumbChain.then(() => drawScaled(file, 200, 0).catch(() => '')));
 
+const OTHER = '__other__';
+function selectField(k, label, val) {
+  const opts = optionLists()[k], cur = String(val || '').trim(), hit = opts.find(o => normKey(o) === normKey(cur)), other = cur && !hit;
+  return `<label class="ownsel ${other ? 'other' : ''}" id="w_${k}">${label}<select id="s_${k}"><option value="">請選擇</option>${opts.map(o => `<option value="${esc(o)}" ${hit === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="${OTHER}" ${other ? 'selected' : ''}>其他（自行輸入）</option></select><input id="o_${k}" maxlength="40" placeholder="${opts.length ? '沒有適合的選項，請輸入' : '目前沒有選項，請輸入'}${label}" value="${other ? esc(cur) : ''}"></label>`;
+}
+function selectValue(k) {
+  const sel = $('s_' + k).value; if (sel !== OTHER) return sel;
+  const t = $('o_' + k).value.trim(), hit = optionLists()[k].find(o => normKey(o) === normKey(t));
+  return hit || t; // 手動輸入的內容若和既有選項只差大小寫／空白，直接用既有寫法
+}
 function renderForm(v, existing) {
   let cur = v, queue = [], busy = false, batch = [], wake = null;
   let ex = existing.filter(p => p.kind === 'photo').map(p => ({ ...p, remove: false, slot0: p.slot }));
@@ -58,7 +76,7 @@ function renderForm(v, existing) {
 
   app.innerHTML = `<h1>${v.id ? '編輯車源' : '新增車源'}</h1>
 <div class="panel two">${v.id ? `<div class="span2 small">車輛編碼：<b>${esc(v.id)}</b></div>` : '<label class="span2">車輛編碼（留白自動產生）<input id="f_id" maxlength="40" placeholder="例：V2611-001"></label>'}
-${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' : ''}">${t}<input id="f_${k}" type="${type}" ${type === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} value="${esc(v[k] ?? '')}"></label>`).join('')}
+${FIELD_DEFS.map(([k, t, type]) => type === 'select' ? selectField(k, t, v[k]) : `<label class="${k === 'panorama' ? 'span2' : ''}">${t}<input id="f_${k}" type="${type}" ${type === 'number' ? 'step="any" min="0" inputmode="decimal"' : ''} value="${esc(v[k] ?? '')}"></label>`).join('')}
 <label class="span2">販售狀態<select id="f_status">${STATUSES.map(s => `<option ${s === (v.status || '在庫') ? 'selected' : ''}>${s}</option>`).join('')}</select></label><div class="span2 small" id="soldInfo"></div></div>
 <div class="panel"><label>重點配備<textarea id="f_equipment" rows="3">${esc(v.equipment || '')}</textarea></label><label style="margin-top:10px">備註<textarea id="f_notes" rows="3">${esc(v.notes || '')}</textarea></label>
 <label class="check"><input type="checkbox" id="f_shared" ${!v.id || yes(v.shared) ? 'checked' : ''}>共享給合作車行</label><label class="check"><input type="checkbox" id="f_certShared" ${yes(v.certShared) ? 'checked' : ''}>合作車行可查看認證書</label></div>
@@ -68,7 +86,7 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
 <div class="pgrid" id="pgrid"></div></div>
 <div class="panel"><h2>認證書</h2><input type="file" id="certPick" multiple accept="image/*,application/pdf" hidden><button id="certBtn" class="full">選擇認證書（圖片或 PDF）</button><div id="certList"></div></div>
 <div class="panel"><h2>行照</h2><input type="file" id="licPick" accept="image/*,application/pdf" hidden><button id="licBtn" class="full">選擇行照（圖片或 PDF，只留最新一份）</button><div id="licBox"></div>
-<label class="check"><input type="checkbox" id="licHide">隱藏行照（只有本車行管理員看得到）</label></div>
+<label class="check"><input type="checkbox" id="licHide">隱藏行照（只有本車行負責人看得到）</label></div>
 <div class="bar" id="upBar" hidden><i></i></div>
 <button id="go" class="primary full">${v.id ? '儲存並更新' : '上傳並發布'}</button><button id="cancel" class="full">返回</button>${v.id ? '<button id="del" class="danger full" style="margin-top:18px">刪除這台車</button>' : ''}`;
 
@@ -134,10 +152,11 @@ ${FIELD_DEFS.map(([k, t, type]) => `<label class="${k === 'panorama' ? 'span2' :
   $('pickBtn').onclick = () => $('pick').click(); $('certBtn').onclick = () => $('certPick').click();
   $('pick').onchange = e => { addFiles([...e.target.files], 'photo'); e.target.value = ''; };
   $('certPick').onchange = e => { addFiles([...e.target.files], 'cert'); e.target.value = ''; };
+  ['brand', 'location'].forEach(k => { $('s_' + k).onchange = () => { $('w_' + k).classList.toggle('other', $('s_' + k).value === OTHER); if ($('s_' + k).value === OTHER) $('o_' + k).focus(); }; });
   drawLists();
 
   function readFields() {
-    const x = {}; FIELD_DEFS.forEach(([k]) => x[k] = $('f_' + k).value);
+    const x = {}; FIELD_DEFS.forEach(([k, , type]) => x[k] = type === 'select' ? selectValue(k) : $('f_' + k).value);
     ['status', 'equipment', 'notes'].forEach(k => x[k] = $('f_' + k).value);
     x.sold = x.status === '已售出' ? soldDate : '';
     ['shared', 'certShared'].forEach(k => x[k] = $('f_' + k).checked);

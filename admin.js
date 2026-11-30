@@ -10,19 +10,19 @@ function openInvitePanel({ code, alias, role, company }) {
   const text = `${alias ? alias + '，' : ''}邀請你加入「${company}」車源助手${role === 'owner' ? '（負責人）' : '（' + ROLE_NAME[role] + '）'}。\n${OA_URL ? `\n① 先加入官方帳號好友（之後從聊天室下方選單就能開啟系統）：\n${OA_URL}\n\n② 再點這個連結、用 LINE 登入就會自動加入：\n` : '\n點開連結、用 LINE 登入就會自動加入：\n'}${link}`;
   const close = openPanel(`<h2>邀請連結已建立</h2><div class="tip">${alias ? `給：<b>${esc(alias)}</b>，` : ''}身分：${ROLE_NAME[role]}。對方用 LINE 點開連結即可自動加入，並可自己設定別名。7 天內有效，只能一個人使用。</div><textarea id="invText" rows="5" readonly style="margin:12px 0">${esc(text)}</textarea><div class="row"><button id="iCopy" class="primary spacer">複製邀請訊息</button>${canShareLine() ? '<button id="iLine" class="spacer">傳給 LINE 好友</button>' : ''}</div><button id="iClose" class="full">關閉</button>`);
   $('iCopy').onclick = () => copyText(text, $('invText'));
-  if ($('iLine')) $('iLine').onclick = () => liff.shareTargetPicker([{ type: 'text', text }]).catch(e => msg(e.message, 'err'));
+  if ($('iLine')) $('iLine').onclick = () => run(() => liff.shareTargetPicker([{ type: 'text', text }]));
   $('iClose').onclick = close;
 }
 
 const openOa = () => { try { liff.openWindow({ url: OA_URL, external: false }); } catch (e) { location.href = OA_URL; } };
 /* ───────── 合作車行邀請 ───────── */
 const partnerLink = code => 'https://liff.line.me/' + C.LIFF_ID + '?partner=' + encodeURIComponent(code);
-const partnerText = (code, company) => `「${company}」邀請你的車行建立車源合作。\n請由貴車行管理員點開連結並按「確認」：\n${partnerLink(code)}`;
+const partnerText = (code, company) => `「${company}」邀請你的車行建立車源合作。\n請由貴車行負責人點開連結並按「確認」：\n${partnerLink(code)}`;
 function openPartnerPanel(code, company) {
   const text = partnerText(code, company);
-  const close = openPanel(`<h2>合作邀請連結已建立</h2><div class="tip">把連結傳給對方車行的管理員，對方點開並按「確認」即建立合作。7 天內有效，只能使用一次。</div><textarea id="invText" rows="4" readonly style="margin:10px 0">${esc(text)}</textarea><button id="iCopy" class="primary full">複製訊息</button>${liff.isApiAvailable && liff.isApiAvailable('shareTargetPicker') ? '<button id="iLine" class="full">用 LINE 傳送</button>' : ''}<button id="iClose" class="full">完成</button>`);
+  const close = openPanel(`<h2>合作邀請連結已建立</h2><div class="tip">把連結傳給對方車行的負責人，對方點開並按「確認」即建立合作。7 天內有效，只能使用一次。</div><textarea id="invText" rows="4" readonly style="margin:10px 0">${esc(text)}</textarea><button id="iCopy" class="primary full">複製訊息</button>${liff.isApiAvailable && liff.isApiAvailable('shareTargetPicker') ? '<button id="iLine" class="full">用 LINE 傳送</button>' : ''}<button id="iClose" class="full">完成</button>`);
   $('iCopy').onclick = () => copyText(text, $('invText'));
-  if ($('iLine')) $('iLine').onclick = () => liff.shareTargetPicker([{ type: 'text', text }]).catch(e => msg(e.message, 'err'));
+  if ($('iLine')) $('iLine').onclick = () => run(() => liff.shareTargetPicker([{ type: 'text', text }]));
   $('iClose').onclick = close;
 }
 async function viewPartnerJoin(code) {
@@ -30,7 +30,7 @@ async function viewPartnerJoin(code) {
   const mine = S.me.memberships.filter(x => ['owner', 'admin'].includes(x.role));
   let info; try { info = await api('partnerInfo', { data: { code } }); } catch (e) { if (stale(n)) return; app.innerHTML = `<h1>無法確認合作</h1><div class="panel"><p>${esc(e.message)}</p></div><button id="home" class="primary full">回到首頁</button>`; return bind('home', () => go(S.ws ? 'list' : 'me', true)); }
   if (stale(n)) return;
-  if (!mine.length) { app.innerHTML = '<h1>無法確認合作</h1><div class="panel"><p>只有車行管理員可以確認合作邀請。請用車行管理員的 LINE 帳號開啟這個連結。</p></div><button id="home" class="primary full">回到首頁</button>'; return bind('home', () => go(S.ws ? 'list' : 'me', true)); }
+  if (!mine.length) { app.innerHTML = '<h1>無法確認合作</h1><div class="panel"><p>只有車行負責人可以確認合作邀請。請用車行負責人的 LINE 帳號開啟這個連結。</p></div><button id="home" class="primary full">回到首頁</button>'; return bind('home', () => go(S.ws ? 'list' : 'me', true)); }
   const opts = mine.filter(x => x.id !== info.from);
   app.innerHTML = `<h1>車行合作邀請</h1><div class="panel join"><div class="small">邀請你的車行合作的是</div><div class="jname">${esc(info.company)}</div>
 <p class="small">確認後，雙方會互相看到「已發布且允許共享」的車源（只能查看）。</p>
@@ -65,7 +65,7 @@ async function viewJoin(code) {
 /* ───────── 車行管理（僅負責人） ───────── */
 const mf = { tab: 'staff', q: '', role: 'all', open: '' };
 async function viewManage() {
-  if (!canEdit()) throw Error('只有車行管理員可以使用車行管理');
+  if (!canEdit()) throw Error('只有車行負責人可以使用車行管理');
   const n = begin(loadingHtml('車行管理'));
   const [ms0, inv0, ps] = await Promise.all([api('members'), api('inviteList'), api('partnerList')]);
   if (stale(n)) return;
@@ -81,7 +81,7 @@ async function viewManage() {
 
   function drawStaff() {
     $('tabBody').innerHTML = `<div class="panel"><h2>邀請同事加入</h2><div class="small">選擇身分，產生連結傳給對方。對方用 LINE 點開就自動加入。</div>
-<div class="seg two" id="invRole" style="margin:10px 0"><button data-role="viewer" class="on">一般業務</button><button data-role="admin">管理員</button></div>
+<div class="seg two" id="invRole" style="margin:10px 0"><button data-role="viewer" class="on">一般業務</button><button data-role="admin">負責人</button></div>
 <label>預先備註對方稱呼（選填）<input id="invAlias" maxlength="20" placeholder="例：小王（對方加入時可自己改）"></label><button id="invite" class="primary full">產生邀請連結</button>
 <div id="invList"></div></div>
 <div class="stats4" id="mStats"></div>
@@ -107,12 +107,12 @@ async function viewManage() {
   const cnt = r => ms.filter(m => m.role === r && m.enabled).length;
   function drawStats() {
     const el = $('mStats'); if (!el) return;
-    el.innerHTML = [['負責人', cnt('owner')], ['管理員', cnt('admin')], ['一般業務', cnt('viewer')], ['已停用', ms.filter(m => !m.enabled).length]].map(([t, v]) => `<div><b>${v}</b><span>${t}</span></div>`).join('');
+    el.innerHTML = [['負責人', cnt('owner') + cnt('admin')], ['一般業務', cnt('viewer')], ['已停用', ms.filter(m => !m.enabled).length]].map(([t, v]) => `<div><b>${v}</b><span>${t}</span></div>`).join('');
   }
   function drawChips() {
     const el = $('mChips'); if (!el) return;
-    const n = { all: ms.length, owner: ms.filter(m => m.role === 'owner').length, admin: ms.filter(m => m.role === 'admin').length, viewer: ms.filter(m => m.role === 'viewer').length, off: ms.filter(m => !m.enabled).length };
-    el.innerHTML = [['all', '全部'], ['owner', '負責人'], ['admin', '管理員'], ['viewer', '一般業務'], ['off', '已停用']].map(([k, t]) => `<button class="chip ${mf.role === k ? 'on' : ''}" data-r="${k}">${t} ${n[k]}</button>`).join('');
+    const n = { all: ms.length, owner: ms.filter(m => m.role !== 'viewer').length, viewer: ms.filter(m => m.role === 'viewer').length, off: ms.filter(m => !m.enabled).length };
+    el.innerHTML = [['all', '全部'], ['owner', '負責人'], ['viewer', '一般業務'], ['off', '已停用']].map(([k, t]) => `<button class="chip ${mf.role === k ? 'on' : ''}" data-r="${k}">${t} ${n[k]}</button>`).join('');
     el.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { mf.role = b.dataset.r; drawChips(); drawMembers(); });
   }
   function drawMembers() {
@@ -122,18 +122,18 @@ async function viewManage() {
     el.innerHTML = list.map(m => {
       const open = mf.open === m.uid, me = m.uid === S.me.uid;
       return `<div class="member ${m.enabled ? '' : 'off'}"><button class="mhead" data-open="${esc(m.uid)}"><span class="avatar r-${m.role}">${esc([...memberName(m)][0])}</span><span class="mtext"><b>${esc(memberName(m))}${me ? '（你）' : ''}</b><span class="small">${m.alias && m.lineName ? 'LINE：' + esc(m.lineName) + '・' : ''}ID …${esc(String(m.uid).slice(-6))}</span></span><span class="badge r-${m.role}">${ROLE_NAME[m.role]}</span>${m.enabled ? '' : '<span class="badge off">已停用</span>'}</button>
-${open ? `<div class="medit"><label>別名<span class="row" style="flex-wrap:nowrap"><input data-alias="${esc(m.uid)}" maxlength="20" value="${esc(m.alias)}" placeholder="例：小王"><button data-savealias="${esc(m.uid)}" class="primary">儲存</button></span></label>${m.role === 'owner' ? '<p class="small">負責人不能變更權限、停權或移除。</p>' : `<div class="row" style="margin-top:12px">${m.role === 'viewer' ? `<button data-role="admin" data-u="${esc(m.uid)}" class="spacer">升級為管理員</button>` : `<button data-role="viewer" data-u="${esc(m.uid)}" class="spacer">降級為一般業務</button>`}${m.enabled ? `<button data-en="0" data-u="${esc(m.uid)}" class="spacer">停權</button>` : `<button data-en="1" data-u="${esc(m.uid)}" class="spacer primary">恢復使用</button>`}</div><button data-del="${esc(m.uid)}" class="danger full">移除員工</button>`}</div>` : ''}</div>`;
+${open ? `<div class="medit"><label>別名<span class="row" style="flex-wrap:nowrap"><input data-alias="${esc(m.uid)}" maxlength="20" value="${esc(m.alias)}" placeholder="例：小王"><button data-savealias="${esc(m.uid)}" class="primary">儲存</button></span></label>${m.role === 'owner' ? '<p class="small">原始負責人帳號不能變更權限、停權或移除。</p>' : `<div class="row" style="margin-top:12px">${m.role === 'viewer' ? `<button data-role="admin" data-u="${esc(m.uid)}" class="spacer">升級為負責人</button>` : `<button data-role="viewer" data-u="${esc(m.uid)}" class="spacer">降級為一般業務</button>`}${m.enabled ? `<button data-en="0" data-u="${esc(m.uid)}" class="spacer">停權</button>` : `<button data-en="1" data-u="${esc(m.uid)}" class="spacer primary">恢復使用</button>`}</div><button data-del="${esc(m.uid)}" class="danger full">移除員工</button>`}</div>` : ''}</div>`;
     }).join('') || '<div class="empty">沒有符合的成員</div>';
     el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { mf.open = mf.open === b.dataset.open ? '' : b.dataset.open; drawMembers(); });
     el.querySelectorAll('[data-savealias]').forEach(b => b.onclick = () => { const u = b.dataset.savealias, a = el.querySelector(`[data-alias="${u}"]`).value.trim(); if (!a) return msg('別名不可空白', 'err'); act(() => api('setMember', { data: { uid: u, alias: a } }), '別名已更新'); });
-    el.querySelectorAll('[data-role]').forEach(b => b.onclick = () => { const m = ms.find(x => x.uid === b.dataset.u); if (confirm(`確定${b.dataset.role === 'admin' ? '升級' : '降級'}「${memberName(m)}」為${ROLE_NAME[b.dataset.role]}？`)) act(() => api('setMember', { data: { uid: m.uid, role: b.dataset.role } }), '權限已更新'); });
+    el.querySelectorAll('[data-role]').forEach(b => b.onclick = () => { const m = ms.find(x => x.uid === b.dataset.u); if (confirm(`確定${b.dataset.role === 'admin' ? '升級' : '降級'}「${memberName(m)}」為${ROLE_NAME[b.dataset.role]}？${b.dataset.role === 'admin' ? '\n負責人可以邀請員工、建立與編輯車輛。' : ''}`)) act(() => api('setMember', { data: { uid: m.uid, role: b.dataset.role } }), '權限已更新'); });
     el.querySelectorAll('[data-en]').forEach(b => b.onclick = () => { const m = ms.find(x => x.uid === b.dataset.u), on = b.dataset.en === '1'; if (on || confirm(`停權後「${memberName(m)}」將立刻無法查看車源，可隨時恢復。確定停權？`)) act(() => api('setMember', { data: { uid: m.uid, enabled: on } }), on ? '已恢復使用' : '已停權'); });
     el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const m = ms.find(x => x.uid === b.dataset.del); if (confirm(`確定移除「${memberName(m)}」？\n對方將無法再查看此車行車源，需重新邀請才能加入。`)) { mf.open = ''; act(() => api('removeMember', { data: { uid: m.uid } }), '已移除員工'); } });
   }
 
   function drawPartner() {
     const d = new Date(); void d;
-    $('tabBody').innerHTML = `<p class="small">合作車行之間會互相看到「已發布且允許共享」的車源，只能查看、不能修改對方資料，合作不會傳遞給第三方。<br>做法：你產生合作邀請連結傳給對方車行的管理員，對方點開後按「確認」就會建立合作。</p>
+    $('tabBody').innerHTML = `<p class="small">合作車行之間會互相看到「已發布且允許共享」的車源，只能查看、不能修改對方資料，合作不會傳遞給第三方。<br>做法：你產生合作邀請連結傳給對方車行的負責人，對方點開後按「確認」就會建立合作。</p>
 <button id="pInvite" class="primary full">產生合作邀請連結</button>
 <h2 style="margin-top:18px">合作中的車行</h2>${ps.partners.map((c, i) => `<div class="panel row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">合作中</div></div><button data-pend="${i}" class="danger">解除</button></div>`).join('') || '<div class="empty">目前沒有合作車行</div>'}
 ${ps.codes.length ? `<h2 style="margin-top:18px">尚未使用的邀請連結</h2>${ps.codes.map((c, i) => `<div class="panel row"><div class="spacer small">${new Date(c.expires).toLocaleDateString('zh-TW')} 前有效</div><button data-pcopy="${i}">複製</button><button data-prev="${i}" class="danger">撤銷</button></div>`).join('')}` : ''}`;
@@ -172,9 +172,9 @@ ${OA_URL ? '<div class="panel"><h2>官方帳號</h2><p class="small" id="oaState
 async function viewPlatform() {
   if (!S.me.platform) throw Error('沒有平台管理權限');
   const n = begin(loadingHtml('平台管理')); const cs = await api('platformList'); if (stale(n)) return;
-  app.innerHTML = `<h1>平台管理</h1><p class="small">平台管理員只能建立與停用車行，不會因此看到任何車行的車源。</p>
+  app.innerHTML = `<h1>平台管理</h1><p class="small">這裡是後台，只有平台管理員（你）看得到：建立／停用車行、批次匯入。需要時可按「進入車行」查看該車行。</p>
 <div class="panel"><h2>建立車行</h2><label>車行名稱<input id="companyName" maxlength="60" placeholder="例：宏達車行"></label><button id="create" class="primary full">建立車行並產生負責人邀請連結</button><p class="small">系統會自動建立該車行專屬的試算表與雲端資料夾。負責人用 LINE 點開連結就會成為負責人。</p></div>
-${cs.map((c, i) => `<div class="panel"><div class="row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">${c.enabled ? '啟用中' : '已停用'}・${c.members} 位成員${c.owners ? '' : '・尚無負責人'}</div></div><button data-toggle="${i}" class="${c.enabled ? 'danger' : 'primary'}">${c.enabled ? '停用' : '啟用'}</button></div>${c.owners ? '' : `<button data-inv="${i}" class="full">產生負責人邀請連結</button>`}<button data-sheet="${i}" class="full">開啟車行試算表（批次匯入）</button></div>`).join('')}
+${cs.map((c, i) => `<div class="panel"><div class="row"><div class="spacer"><strong>${esc(c.name)}</strong><div class="small">${c.enabled ? '啟用中' : '已停用'}・${c.members} 位成員${c.owners ? '' : '・尚無負責人'}</div></div><button data-enter="${i}">進入車行</button><button data-toggle="${i}" class="${c.enabled ? 'danger' : 'primary'}">${c.enabled ? '停用' : '啟用'}</button></div>${c.owners ? '' : `<button data-inv="${i}" class="full">產生負責人邀請連結</button>`}<button data-sheet="${i}" class="full">開啟車行試算表（批次匯入）</button></div>`).join('')}
 <div class="panel"><h2>批次匯入</h2><p class="small">在各車行試算表的「批次匯入」工作表貼資料後，系統每 5 分鐘自動匯入；也可以現在立刻執行。照片直接使用試算表上的連結，不會複製。</p><button id="impNow" class="primary full">立即匯入</button></div>`;
   bind('impNow', guard(async () => { msg('匯入中…', 'sticky'); const r = await api('platformImport'); msg(); S.allAt = 0; detailCache.clear(); msg(r.busy ? '已有匯入正在執行，請稍候再試' : `已處理 ${r.done} 列，失敗 ${r.failed} 列${r.remaining > 0 ? '，還有 ' + r.remaining + ' 列稍後自動接續' : ''}（結果請看試算表「匯入結果」欄）`, r.failed ? 'err' : 'ok'); }));
   app.querySelectorAll('[data-sheet]').forEach(b => b.onclick = () => { const u = cs[+b.dataset.sheet].sheet; try { liff.openWindow({ url: u, external: true }); } catch (e) { window.open(u, '_blank'); } });
@@ -185,4 +185,5 @@ ${cs.map((c, i) => `<div class="panel"><div class="row"><div class="spacer"><str
   }));
   app.querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => run(guard(async () => { const c = cs[+b.dataset.toggle]; if (!confirm(`確定${c.enabled ? '停用' : '啟用'}「${c.name}」？${c.enabled ? '\n停用後該車行所有成員都無法使用。' : ''}`)) return; await api('setCompany', { data: { company: c.id, enabled: !c.enabled } }); S.me = await api('whoami'); applyIdentity(S.ws); await viewPlatform(); })));
   app.querySelectorAll('[data-inv]').forEach(b => b.onclick = () => run(guard(async () => { const c = cs[+b.dataset.inv]; const r = await api('platformInvite', { data: { company: c.id } }); openInvitePanel({ code: r.code, alias: '', role: 'owner', company: c.name }); })));
+  app.querySelectorAll('[data-enter]').forEach(b => b.onclick = () => run(async () => { const c = cs[+b.dataset.enter]; if (!S.me.memberships.some(x => x.id === c.id)) S.me.memberships.push({ id: c.id, name: c.name + '（後台檢視）', role: 'owner', alias: '', virtual: true }); S.all = []; S.allAt = 0; detailCache.clear(); applyIdentity(c.id); go('list', true); }));
 }

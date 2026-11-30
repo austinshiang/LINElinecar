@@ -16,6 +16,13 @@ function counters() {
     yearSold: own.filter(v => v.status === '已售出' && String(v.sold).startsWith(y)).length
   };
 }
+/* 聯合在庫：自己＋已合作車行（對方共享的車源）目前在庫的總台數 */
+function unionHtml() {
+  const stockish = S.all.filter(v => v.status === '在庫' || v.status === '已收訂'), by = new Map();
+  stockish.forEach(v => by.set(v.company, { name: v.companyName, n: (by.get(v.company)?.n || 0) + 1 }));
+  if (by.size < 2) return '';
+  return `<div class="union" id="union"><span class="small">聯合車行在庫</span><b class="big">${stockish.length}</b><span class="small">台</span>${[...by].map(([id, o]) => `<button class="uchip" data-uown="${esc(id)}">${esc(o.name)} ${o.n}</button>`).join('')}</div>`;
+}
 function filtered() {
   const term = fs.query.trim().toLowerCase(), ym = todayStr().slice(0, 7), y = todayStr().slice(0, 4);
   const pmin = fs.pmin === '' ? null : Number(fs.pmin), pmax = fs.pmax === '' ? null : Number(fs.pmax);
@@ -70,6 +77,7 @@ function renderInventory(opt = {}) {
   const hasPartners = new Set(S.all.map(v => v.company)).size > 1;
   fs.more = fs.more || !!(fs.brand || fs.owner || fs.location || fs.pmin || fs.pmax) || !!opt.focus;
   app.innerHTML = `<div class="stats" aria-label="${esc(cn)}統計">${[['stock', '目前在庫', ''], ['monthSold', '本月銷售', 'monthSold'], ['monthBought', '本月買入', 'monthBought'], ['yearSold', '今年銷售', 'yearSold']].map(([k, t, p]) => `<button class="stat ${fs.period && fs.period === p ? 'on' : ''}" data-stat="${k}"><b>${c[k]}</b><span>${t}</span></button>`).join('')}</div>
+${unionHtml()}
 <div class="stick"><div class="searchbar"><div class="search">${ICON.search}<input id="query" type="search" enterkeyhint="search" placeholder="搜尋車型、年份、配備" value="${esc(fs.query)}"></div><button id="filterBtn" class="iconbtn ${fs.more ? 'on' : ''}" aria-label="更多篩選">${ICON.filter}</button><button id="printBtn" class="iconbtn" aria-label="列印模式">${ICON.print}</button><button id="toggle" class="iconbtn" aria-label="切換顯示">${S.layout === 'list' ? ICON.grid : ICON.rows}</button></div>
 <div class="chips">${fs.period ? `<button class="chip on" id="clearPeriod">${PERIODS[fs.period]} ✕</button>` : ''}${st.map(([v, t]) => `<button class="chip ${!fs.period && fs.status === v ? 'on' : ''}" data-st="${v}">${t}</button>`).join('')}</div></div>
 <div class="filters" id="moreFilters" ${fs.more ? '' : 'hidden'}>
@@ -94,6 +102,8 @@ ${hasPartners ? `<select id="ownerFilter">${opts([...new Map(S.all.map(v => [v.c
   $('filterBtn').onclick = () => { fs.more = !fs.more; $('moreFilters').hidden = !fs.more; $('filterBtn').classList.toggle('on', fs.more); };
   $('resetF').onclick = () => { Object.assign(fs, { query: '', brand: '', owner: '', location: '', status: 'active', sort: 'ageNew', pmin: '', pmax: '', period: '', limit: 20 }); renderInventory(); };
   $('printBtn').onclick = () => openPrint();
+  app.querySelectorAll('[data-uown]').forEach(b => b.onclick = () => { fs.owner = b.dataset.uown; fs.status = 'active'; fs.period = ''; fs.more = true; renderInventory(); });
+  if ($('union')) $('union').onclick = e => { if (e.target.closest('[data-uown]')) return; fs.owner = ''; fs.status = 'active'; fs.period = ''; renderInventory(); };
   $('toggle').onclick = () => { S.layout = S.layout === 'list' ? 'grid' : 'list'; ls.set('layout', S.layout); $('toggle').innerHTML = S.layout === 'list' ? ICON.grid : ICON.rows; drawList(); };
   $('more').onclick = () => { fs.limit += 20; drawList(); };
   moreObs?.disconnect(); moreObs = new IntersectionObserver(es => { const m = $('more'); if (!m) return moreObs.disconnect(); if (es[0].isIntersecting && !m.hidden) { fs.limit += 20; drawList(); } }, { rootMargin: '600px' }); moreObs.observe($('sentinel'));

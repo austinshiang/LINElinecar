@@ -28,9 +28,9 @@ ${priceHtml(v, 'bigprice')}
 ${v.status !== '已售出' && photos.length ? '<button id="share" class="primary full">製作行銷圖卡</button>' : ''}
 <div class="row" style="margin:22px 0 8px"><h2 class="spacer" style="margin:0">照片（${photos.length}）</h2>${d.canDownload && photos.length ? '<button id="selMode">選取</button><button id="dlAll" class="primary">下載全部</button>' : ''}</div>
 ${photos.length ? `<div class="gallery" id="gallery">${photos.map((p, i) => `<div class="tile" data-i="${i}"><img class="pic" alt="照片 ${i + 1}"><span class="tick">${ICON.check}</span></div>`).join('')}</div>` : ''}
-${!d.canDownload && photos.length ? '<p class="small">已售出車輛的原圖僅管理員可下載。</p>' : ''}
+${!d.canDownload && photos.length ? '<p class="small">已售出車輛的原圖僅負責人可下載。</p>' : ''}
 ${albumOk ? '<button id="album" class="full">分享相簿連結（對方在雲端硬碟全選下載）</button>' : ''}
-<h2>認證書／行照</h2><div class="certlist">${certs.map((p, i) => `<button data-cert="${i}">${ICON.file}<span>${p.slot === '行照' ? '行照' + (p.hidden ? '（已隱藏，僅管理員可見）' : '') : esc(p.name)}</span></button>`).join('') || '<p class="small">無可見文件</p>'}</div>`;
+<h2>認證書／行照</h2><div class="certlist">${certs.map((p, i) => `<button data-cert="${i}">${ICON.file}<span>${p.slot === '行照' ? '行照' + (p.hidden ? '（已隱藏，僅負責人可見）' : '') : esc(p.name)}</span></button>`).join('') || '<p class="small">無可見文件</p>'}</div>`;
 
   bind('back', () => back()); bind('edit', () => go('edit/' + id)); bind('share', () => go(`share/${o}/${id}`));
 
